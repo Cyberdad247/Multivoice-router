@@ -61,10 +61,28 @@ export const VOICE_PROFILES: VoiceProfile[] = [
     speakerId: 'sonus_narrator',
     knightId: 'sir_sonus',
     displayName: 'Sir Sonus',
-    engine: 'suno',
-    style: 'sonic director and narrator; cinematic transitions',
-    allowedModes: ['podcast', 'automation'],
-    safetyNotes: ['Publishing, cloning, or paid generation requires HITL.']
+    engine: 'kokoro_onnx',
+    style: 'sonic director and switchboard lead engineer; crystal clear command cadence',
+    allowedModes: ['single', 'council', 'podcast', 'automation'],
+    safetyNotes: ['Directs real-time audio switchboard and S2S pipeline.']
+  },
+  {
+    speakerId: 'hermes_prime',
+    knightId: 'sir_hermes',
+    displayName: 'Sir Hermes Prime',
+    engine: 'kokoro_onnx',
+    style: 'rapid, mercurial dispatch operator; high-bandwidth runic coordinator',
+    allowedModes: ['single', 'council', 'podcast', 'automation'],
+    safetyNotes: ['Sovereign dispatch; token reduction active.']
+  },
+  {
+    speakerId: 'mnemosyne_archivist',
+    knightId: 'lady_mnemosyne',
+    displayName: 'Lady Mnemosyne Ω',
+    engine: 'kokoro_onnx',
+    style: 'serene, celestial arch-librarian; structured VKG crystal cadence',
+    allowedModes: ['single', 'council', 'podcast', 'automation'],
+    safetyNotes: ['Ensures tripartite memory fidelity across World Tree and Open-Notebook.']
   }
 ];
 

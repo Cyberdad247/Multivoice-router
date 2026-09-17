@@ -3,7 +3,7 @@ import { VoiceMode, VoiceProfile, getVoiceProfile, listVoiceProfilesForMode } fr
 export interface VoiceTurn {
   speakerId: string;
   displayName: string;
-  role: 'host' | 'architect' | 'strategist' | 'auditor' | 'researcher' | 'narrator';
+  role: 'host' | 'architect' | 'strategist' | 'auditor' | 'researcher' | 'narrator' | 'dispatch' | 'archivist' | 'engineer';
   text: string;
   requiresVerification: boolean;
 }
@@ -82,3 +82,52 @@ export function planSingleVoiceSession(topic: string, speakerId = 'anya_host'): 
     ]
   };
 }
+
+export function planKnightSwitchboardSession(
+  topic: string,
+  title = 'Camelot Knight Voice Switchboard Session'
+): MultivoiceSession {
+  const sonus = speaker('sonus_narrator');
+  const hermes = speaker('hermes_prime');
+  const mnemosyne = speaker('mnemosyne_archivist');
+
+  return {
+    sessionId: id(),
+    mode: 'council',
+    title,
+    topic,
+    speakers: [sonus, hermes, mnemosyne],
+    requiresApprovalBeforePublish: false,
+    turns: [
+      {
+        speakerId: sonus.speakerId,
+        displayName: sonus.displayName,
+        role: 'engineer',
+        text: `Initializing sovereign switchboard. Frequency locked to topic: "${topic}". Allocating S2S Kokoro carrier and monitoring TTFA.`,
+        requiresVerification: false
+      },
+      {
+        speakerId: hermes.speakerId,
+        displayName: hermes.displayName,
+        role: 'dispatch',
+        text: `Sir Hermes Prime online. Compressing intent into Triple-QFT Symbolect. Bifrost packet dispatched across node cluster.`,
+        requiresVerification: false
+      },
+      {
+        speakerId: mnemosyne.speakerId,
+        displayName: mnemosyne.displayName,
+        role: 'archivist',
+        text: `Lady Mnemosyne records the resonance. Tripartite memory verified against World Tree Root (a0a4bfb9) and Open-Notebook VKG crystals.`,
+        requiresVerification: false
+      },
+      {
+        speakerId: sonus.speakerId,
+        displayName: sonus.displayName,
+        role: 'engineer',
+        text: `Carrier synchronized. All 3 knight personas verified. Audio packet ready for local playback and telemetry stream.`,
+        requiresVerification: false
+      }
+    ]
+  };
+}
+
