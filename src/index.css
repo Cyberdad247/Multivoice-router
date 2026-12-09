@@ -243,3 +243,40 @@
     @apply font-sans;
     }
 }
+
+@keyframes telemetry-pulse-nominal {
+  0%, 100% {
+    border-color: rgba(255, 255, 255, 0.1);
+    box-shadow: inset 0 0 0 1px rgba(208, 178, 122, 0.04);
+  }
+  50% {
+    border-color: rgba(208, 178, 122, 0.36);
+    box-shadow: inset 0 0 0 1px rgba(208, 178, 122, 0.16), 0 0 12px rgba(208, 178, 122, 0.08);
+  }
+}
+
+@keyframes telemetry-pulse-warning {
+  0%, 100% {
+    border-color: rgba(239, 68, 68, 0.42);
+    box-shadow: inset 0 0 0 1px rgba(239, 68, 68, 0.18), 0 0 8px rgba(239, 68, 68, 0.1);
+  }
+  50% {
+    border-color: rgba(248, 113, 113, 0.95);
+    box-shadow: inset 0 0 0 1px rgba(248, 113, 113, 0.55), 0 0 18px rgba(239, 68, 68, 0.28);
+  }
+}
+
+.telemetry-card-nominal {
+  animation: telemetry-pulse-nominal 2.8s ease-in-out infinite;
+}
+
+.telemetry-card-warning {
+  animation: telemetry-pulse-warning 0.85s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .telemetry-card-nominal,
+  .telemetry-card-warning {
+    animation: none;
+  }
+}

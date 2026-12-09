@@ -27,9 +27,11 @@ import {
   ArrowRight,
   ExternalLink,
   MessageSquare,
-  Sparkle
+  Sparkle,
+  Plug
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { NotebookLmMcpBridge } from './ecosystem/NotebookLmMcpBridge';
 
 interface NotebookLMLabProps {
   persona: Persona;
@@ -39,7 +41,7 @@ interface NotebookLMLabProps {
 
 export function NotebookLMLab({ persona, sources, disabled }: NotebookLMLabProps) {
   // Active sub-tab
-  const [activeTab, setActiveTab] = useState<'rag' | 'memory_bank' | 'notebook_studio' | 'telemetry'>('rag');
+  const [activeTab, setActiveTab] = useState<'rag' | 'memory_bank' | 'notebook_studio' | 'mcp_bridge' | 'telemetry'>('rag');
 
   // RAG Index State
   const [chunks, setChunks] = useState<RagMemoryChunk[]>([]);
@@ -400,7 +402,7 @@ export function NotebookLMLab({ persona, sources, disabled }: NotebookLMLabProps
 
       {/* Sub-Navigation Tabs */}
       <Tabs value={activeTab} onValueChange={(v: any) => setActiveTab(v)} className="w-full">
-        <TabsList className="grid grid-cols-4 w-full h-10 p-1 bg-muted/40">
+        <TabsList className="grid grid-cols-5 w-full h-10 p-1 bg-muted/40">
           <TabsTrigger value="rag" className="text-xs gap-1.5 flex items-center">
             <Search className="w-3.5 h-3.5" />
             <span className="truncate">RAG Recall & Grounding</span>
@@ -412,6 +414,10 @@ export function NotebookLMLab({ persona, sources, disabled }: NotebookLMLabProps
           <TabsTrigger value="notebook_studio" className="text-xs gap-1.5 flex items-center">
             <Sparkles className="w-3.5 h-3.5" />
             <span className="truncate">NotebookLM Studio</span>
+          </TabsTrigger>
+          <TabsTrigger value="mcp_bridge" className="text-xs gap-1.5 flex items-center">
+            <Plug className="w-3.5 h-3.5" />
+            <span className="truncate">MCP &amp; notebooklm.py</span>
           </TabsTrigger>
           <TabsTrigger value="telemetry" className="text-xs gap-1.5 flex items-center">
             <Radio className="w-3.5 h-3.5" />
@@ -906,6 +912,16 @@ export function NotebookLMLab({ persona, sources, disabled }: NotebookLMLabProps
               ))}
             </div>
           )}
+        </TabsContent>
+        {/* TAB 4: NOTEBOOKLM MCP & notebooklm.py BRIDGE */}
+        <TabsContent value="mcp_bridge" className="mt-4">
+          <NotebookLmMcpBridge
+            persona={persona}
+            onIngestedToRag={async () => {
+              const refreshed = await ragService.indexPersona(persona);
+              setChunks(refreshed);
+            }}
+          />
         </TabsContent>
       </Tabs>
     </div>

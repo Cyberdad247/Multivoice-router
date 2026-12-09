@@ -1,7 +1,9 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Persona } from '../types/persona';
+import { Persona, MoodDescriptor } from '../types/persona';
 import { VoiceSample } from '../types/voice-sample';
 import { voiceSampleService } from '../services/voice-sample-service';
+import { PRESET_MOODS, DEFAULT_MOOD } from '../constants/moods';
+import { MoodSelector } from './MoodSelector';
 import { useAuth } from './AuthProvider';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
@@ -10,6 +12,7 @@ import { Badge } from './ui/badge';
 import { Switch } from './ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs';
 import { toast } from 'sonner';
+import { cn } from '../lib/utils';
 import { 
   Mic, 
   Square, 
@@ -643,6 +646,13 @@ export const VoiceStudio: React.FC<VoiceStudioProps> = ({
             <Tag className="w-3.5 h-3.5" />
             Bulk Trait Tagging
           </TabsTrigger>
+          <TabsTrigger 
+            value="mood-prosody" 
+            className="text-xs font-mono data-[state=active]:bg-[#dfc486] data-[state=active]:text-[#080b10] gap-1.5"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            Mood & Prosody Lab
+          </TabsTrigger>
         </TabsList>
 
         {/* TAB 1: Live Voice Recorder */}
@@ -1120,6 +1130,104 @@ export const VoiceStudio: React.FC<VoiceStudioProps> = ({
             }}
             embedded={embedded}
           />
+        </TabsContent>
+
+        {/* TAB 5: Mood & Prosody Phonation Lab */}
+        <TabsContent value="mood-prosody" className="space-y-6 pt-4">
+          <div className="p-6 rounded-xl bg-[#0c121b] border border-[#dfc486]/30 shadow-xl space-y-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-800/80 pb-4">
+              <div>
+                <h3 className="text-base font-semibold text-zinc-100 flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 text-[#dfc486]" />
+                  <span>Dynamic Mood & Prosody Conditioning: {targetPersona.name}</span>
+                </h3>
+                <p className="text-xs text-zinc-400 font-mono mt-0.5">
+                  Dynamically adjust system prompt vocal timbre, speech rate, pitch contour, and phonation cadence.
+                </p>
+              </div>
+
+              <MoodSelector
+                persona={targetPersona}
+                currentMood={targetPersona.mood || targetPersona.attributes?.mood}
+                onMoodChange={(newMood) => {
+                  const updated: Persona = {
+                    ...targetPersona,
+                    mood: newMood,
+                    attributes: {
+                      ...targetPersona.attributes,
+                      mood: newMood,
+                      tone: newMood.tone
+                    }
+                  };
+                  if (onUpdatePersona) {
+                    onUpdatePersona(updated);
+                  }
+                  toast.success(`Prosody updated for ${targetPersona.name}: "${newMood.label}"`);
+                }}
+                variant="button"
+              />
+            </div>
+
+            {/* Presets Gallery for the selected Knight */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {PRESET_MOODS.map(m => {
+                const isSelected = (targetPersona.mood?.id || targetPersona.attributes?.mood?.id) === m.id;
+                return (
+                  <div
+                    key={m.id}
+                    onClick={() => {
+                      const updated: Persona = {
+                        ...targetPersona,
+                        mood: m,
+                        attributes: {
+                          ...targetPersona.attributes,
+                          mood: m,
+                          tone: m.tone
+                        }
+                      };
+                      if (onUpdatePersona) {
+                        onUpdatePersona(updated);
+                      }
+                      toast.success(`Active mood set to "${m.label}"`);
+                    }}
+                    className={cn(
+                      "p-4 rounded-xl border text-left cursor-pointer transition-all relative flex flex-col justify-between group",
+                      isSelected
+                        ? "bg-[#111926] border-[#dfc486] shadow-md ring-1 ring-[#dfc486]/40"
+                        : "bg-zinc-950/60 hover:bg-zinc-900 border-zinc-800 hover:border-zinc-700"
+                    )}
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2 mb-1.5">
+                        <span className="font-semibold text-sm text-zinc-100 group-hover:text-[#dfc486] transition-colors">
+                          {m.label}
+                        </span>
+                        <Badge 
+                          variant="outline" 
+                          className="text-[10px] font-mono px-2 py-0.5"
+                          style={{ borderColor: `${m.badgeColor || '#dfc486'}50`, color: m.badgeColor || '#dfc486' }}
+                        >
+                          {m.prosody.pitch} • {m.prosody.tempo}
+                        </Badge>
+                      </div>
+                      <p className="text-xs text-zinc-400 line-clamp-2 leading-relaxed mb-3">
+                        {m.tone}
+                      </p>
+                    </div>
+
+                    <div className="pt-2 border-t border-zinc-800/80 flex items-center justify-between text-[11px] font-mono">
+                      <span className="text-zinc-500">
+                        Cadence: <strong className="text-zinc-300 font-normal">{m.prosody.cadence}</strong>
+                      </span>
+                      <span className="text-xs text-[#dfc486] flex items-center gap-1 group-hover:translate-x-0.5 transition-transform">
+                        {isSelected ? '✓ Selected' : 'Audition / Select →'}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
         </TabsContent>
       </Tabs>
 

@@ -6,6 +6,7 @@ import {
   IntentPreset 
 } from '../services/autonomousRouter';
 import { Persona } from '../types/persona';
+import { EcosystemTab } from '../types/ecosystem';
 import {
   Sparkles,
   Search,
@@ -23,7 +24,9 @@ import {
   Bot,
   Zap,
   ShieldAlert,
-  Info
+  Info,
+  Server,
+  Flag
 } from 'lucide-react';
 import { Button } from './ui/button';
 import { Badge } from './ui/badge';
@@ -38,6 +41,7 @@ interface AutonomousRouterBarProps {
   onOpenArtemis: () => void;
   onOpenBlastDag: () => void;
   onOpenVoiceStudio: () => void;
+  onOpenEcosystem?: (tab?: EcosystemTab) => void;
   onCloseAllModals?: () => void;
   userFriendlyMode: boolean;
   onToggleUserFriendlyMode: (friendly: boolean) => void;
@@ -53,6 +57,7 @@ export function AutonomousRouterBar({
   onOpenArtemis,
   onOpenBlastDag,
   onOpenVoiceStudio,
+  onOpenEcosystem,
   onCloseAllModals,
   userFriendlyMode,
   onToggleUserFriendlyMode,
@@ -191,6 +196,40 @@ export function AutonomousRouterBar({
         toast.info(`Mounted Knight Voice Reference Studio`);
         break;
 
+      case 'hermes_vps': {
+        const lower = (decision.directive || '').toLowerCase();
+        const tab: EcosystemTab =
+          lower.includes('daemon') || lower.includes('runbook') || lower.includes('vps hub')
+            ? 'vps-hub'
+            : 'hermes';
+        onOpenEcosystem?.(tab);
+        toast.info(
+          tab === 'vps-hub' ? 'Opened VPS Health & Runbook Deck' : 'Opened Hermes VPS Interface'
+        );
+        break;
+      }
+
+      case 'camelot_ecosystem': {
+        const lower = (decision.directive || '').toLowerCase();
+        let tab: EcosystemTab = 'crusade';
+        if (lower.includes('sentinel') || lower.includes('lease') || lower.includes('ed25519')) {
+          tab = 'sentinel';
+        } else if (
+          lower.includes('world tree') ||
+          lower.includes('knowledge graph') ||
+          lower.includes('qdrant') ||
+          lower.includes('neo4j') ||
+          lower.includes('omni-nexus')
+        ) {
+          tab = 'world-tree';
+        } else if (lower.includes('swarm') && !lower.includes('board')) {
+          tab = 'swarm-voice';
+        }
+        onOpenEcosystem?.(tab);
+        toast.info('Opened Unified Camelot Hub');
+        break;
+      }
+
       case 'persona_switch':
         if (decision.recommendedPersonaId) {
           const targetP = personas.find(p => p.id === decision.recommendedPersonaId);
@@ -215,6 +254,8 @@ export function AutonomousRouterBar({
       case 'artemis_test': return <Cpu className="w-3.5 h-3.5 text-blue-400" />;
       case 'blast_dag': return <Workflow className="w-3.5 h-3.5 text-amber-400" />;
       case 'voice_studio': return <Mic className="w-3.5 h-3.5 text-emerald-400" />;
+      case 'hermes_vps': return <Server className="w-3.5 h-3.5 text-[#dfc486]" />;
+      case 'camelot_ecosystem': return <Flag className="w-3.5 h-3.5 text-[#dfc486]" />;
       default: return <Sparkles className="w-3.5 h-3.5 text-[#dfc486]" />;
     }
   };

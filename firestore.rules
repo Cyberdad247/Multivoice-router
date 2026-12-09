@@ -73,6 +73,47 @@ service cloud.firestore {
         && (data.createdAt == request.time);
     }
 
+    // Camelot VPS Node Profile Validation (non-secret connection metadata only)
+    function isValidVpsNode(data) {
+      return data.keys().hasAll(['id', 'name', 'hostname', 'protocol', 'networkRoute', 'ownerId'])
+        && data.keys().hasOnly([
+          'id', 'name', 'hostname', 'publicHost', 'tailscaleHost', 'protocol',
+          'hermesPort', 'gatewayPort', 'bifrostPort', 'vncPort', 'ollamaPort',
+          'qdrantPort', 'networkRoute', 'ownerId', 'updatedAt'
+        ])
+        && data.id is string && data.id.size() <= 128
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 120
+        && data.hostname is string && data.hostname.size() <= 128
+        && (!('publicHost' in data) || (data.publicHost is string && data.publicHost.size() <= 256))
+        && (!('tailscaleHost' in data) || (data.tailscaleHost is string && data.tailscaleHost.size() <= 256))
+        && data.protocol in ['http', 'https']
+        && data.networkRoute in ['public', 'tailscale']
+        && data.ownerId == request.auth.uid
+        && (data.updatedAt == request.time);
+    }
+
+    // Project Crusade Mission Validation
+    function isValidCrusadeMission(data) {
+      return data.keys().hasAll(['id', 'title', 'stage', 'priority', 'targetRoute', 'ownerId'])
+        && data.keys().hasOnly([
+          'id', 'title', 'codename', 'objective', 'stage', 'priority',
+          'assignedKnightIds', 'milestones', 'targetRoute', 'lastReceiptHash',
+          'ownerId', 'updatedAt'
+        ])
+        && data.id is string && data.id.size() <= 128
+        && data.title is string && data.title.size() > 0 && data.title.size() <= 160
+        && (!('codename' in data) || (data.codename is string && data.codename.size() <= 80))
+        && (!('objective' in data) || (data.objective is string && data.objective.size() <= 1200))
+        && data.stage in ['staging', 'active', 'review', 'completed']
+        && data.priority in ['critical', 'high', 'standard']
+        && data.targetRoute in ['hermes-vps', 'citadel-swarm']
+        && (!('assignedKnightIds' in data) || (data.assignedKnightIds is list && data.assignedKnightIds.size() <= 12))
+        && (!('milestones' in data) || (data.milestones is list && data.milestones.size() <= 30))
+        && (!('lastReceiptHash' in data) || data.lastReceiptHash == null || (data.lastReceiptHash is string && data.lastReceiptHash.size() <= 128))
+        && data.ownerId == request.auth.uid
+        && (data.updatedAt == request.time);
+    }
+
     match /personas/{personaId} {
       allow get: if isOwner(existing());
       allow list: if isVerified() && resource.data.ownerId == request.auth.uid;
@@ -81,6 +122,7 @@ service cloud.firestore {
         && incoming().id == existing().id // Immutable ID
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'name', 'role', 'description', 'voice', 'systemInstruction', 
+          'mood', 'availableMoods',
           'attributes', 'memory', 'traits', 'sources', 'notebookConfig', 
           'bridgeConfig', 'rustDeskConfig', 'baseVoiceSampleId', 
           'baseVoiceSampleUrl', 'updatedAt'
@@ -118,6 +160,239 @@ service cloud.firestore {
       allow list: if isVerified() && resource.data.ownerId == request.auth.uid;
       allow create: if isVerified() && isValidId(runId) && isValidArtemisTestRun(incoming()) && (incoming().id == runId);
       allow update, delete: if isOwner(existing());
+    }
+
+    match /vps_nodes/{nodeId} {
+      allow get: if isOwner(existing());
+      allow list: if isVerified() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(nodeId) && isValidVpsNode(incoming()) && (incoming().id == nodeId);
+      allow update: if isOwner(existing()) && isValidVpsNode(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'hostname', 'publicHost', 'tailscaleHost', 'protocol',
+          'hermesPort', 'gatewayPort', 'bifrostPort', 'vncPort', 'ollamaPort',
+          'qdrantPort', 'networkRoute', 'updatedAt'
+        ]);
+      allow delete: if isOwner(existing());
+    }
+
+    // AI Suite: Media Assets Validation
+    function isValidAiMediaAsset(data) {
+      return data.keys().hasAll(['id', 'kind', 'model', 'prompt', 'ownerId'])
+        && data.id is string && data.id.size() <= 128
+        && data.kind in ['image', 'video', 'music']
+        && data.model is string && data.model.size() <= 100
+        && data.prompt is string && data.prompt.size() > 0 && data.prompt.size() <= 2000
+        && data.ownerId == request.auth.uid
+        && (data.createdAt == request.time);
+    }
+
+    // AI Suite: Audio Transcript Validation
+    function isValidAudioTranscript(data) {
+      return data.keys().hasAll(['id', 'title', 'sourceType', 'transcript', 'ownerId'])
+        && data.id is string && data.id.size() <= 128
+        && data.title is string && data.title.size() > 0 && data.title.size() <= 160
+        && data.sourceType in ['mic', 'upload', 'live']
+        && data.transcript is string && data.transcript.size() <= 20000
+        && data.ownerId == request.auth.uid
+        && (data.createdAt == request.time);
+    }
+
+    // AI Suite: Global Intel Map Pin Validation
+    function isValidIntelMapPin(data) {
+      return data.keys().hasAll(['id', 'title', 'category', 'lat', 'lng', 'ownerId'])
+        && data.id is string && data.id.size() <= 128
+        && data.title is string && data.title.size() > 0 && data.title.size() <= 160
+        && data.category in ['vps', 'intel', 'grounding', 'beacon']
+        && data.lat is number && data.lat >= -90 && data.lat <= 90
+        && data.lng is number && data.lng >= -180 && data.lng <= 180
+        && data.ownerId == request.auth.uid
+        && (data.updatedAt == request.time);
+    }
+
+    // AI Suite: 2D Crusade Tactics Game Score Validation
+    function isValidGameScore(data) {
+      return data.keys().hasAll(['id', 'playerName', 'score', 'turns', 'difficulty', 'outcome', 'ownerId'])
+        && data.id is string && data.id.size() <= 128
+        && data.playerName is string && data.playerName.size() > 0 && data.playerName.size() <= 80
+        && data.score is number && data.score >= 0 && data.score <= 1000000
+        && data.turns is number && data.turns >= 1 && data.turns <= 500
+        && data.difficulty in ['squire', 'knight', 'paladin']
+        && data.outcome in ['victory', 'defeat']
+        && data.ownerId == request.auth.uid
+        && (data.createdAt == request.time);
+    }
+
+    match /crusade_missions/{missionId} {
+      allow get: if isOwner(existing());
+      allow list: if isVerified() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(missionId) && isValidCrusadeMission(incoming()) && (incoming().id == missionId);
+      allow update: if isOwner(existing()) && isValidCrusadeMission(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'codename', 'objective', 'stage', 'priority',
+          'assignedKnightIds', 'milestones', 'targetRoute', 'lastReceiptHash', 'updatedAt'
+        ]);
+      allow delete: if isOwner(existing());
+    }
+
+    match /ai_media_assets/{assetId} {
+      allow get: if isOwner(existing());
+      allow list: if isVerified() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(assetId) && isValidAiMediaAsset(incoming()) && (incoming().id == assetId);
+      allow delete: if isOwner(existing());
+      allow update: if false;
+    }
+
+    match /audio_transcripts/{docId} {
+      allow get: if isOwner(existing());
+      allow list: if isVerified() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(docId) && isValidAudioTranscript(incoming()) && (incoming().id == docId);
+      allow delete: if isOwner(existing());
+      allow update: if false;
+    }
+
+    // AI Suite: Real-Time Tactical Overlay Entity Validation (Active VPS Nodes & Field Agents)
+    function isValidTacticalIntelEntity(data) {
+      return data.keys().hasAll([
+          'id', 'kind', 'callsign', 'title', 'status', 'lat', 'lng',
+          'region', 'lastReport', 'ownerId', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'kind', 'callsign', 'title', 'status', 'lat', 'lng',
+          'region', 'host', 'latencyMs', 'coverageRadiusKm',
+          'assignedPersonaId', 'runtimeClass', 'lastReport', 'ownerId', 'updatedAt'
+        ])
+        && data.id is string && data.id.size() > 0 && data.id.size() <= 128
+        && data.kind in ['vps-node', 'field-agent']
+        && data.callsign is string && data.callsign.size() > 0 && data.callsign.size() <= 48
+        && data.title is string && data.title.size() > 0 && data.title.size() <= 160
+        && data.status in ['active', 'deployed', 'alert', 'standby']
+        && data.lat is number && data.lat >= -90 && data.lat <= 90
+        && data.lng is number && data.lng >= -180 && data.lng <= 180
+        && data.region is string && data.region.size() > 0 && data.region.size() <= 80
+        && (!('host' in data) || data.host == null || (data.host is string && data.host.size() <= 256))
+        && (!('latencyMs' in data) || data.latencyMs == null || (data.latencyMs is number && data.latencyMs >= 0 && data.latencyMs <= 60000))
+        && (!('coverageRadiusKm' in data) || data.coverageRadiusKm == null || (data.coverageRadiusKm is number && data.coverageRadiusKm >= 1 && data.coverageRadiusKm <= 5000))
+        && (!('assignedPersonaId' in data) || data.assignedPersonaId == null || (data.assignedPersonaId is string && data.assignedPersonaId.size() <= 100))
+        && (!('runtimeClass' in data) || data.runtimeClass == null || (data.runtimeClass is string && data.runtimeClass.size() <= 40))
+        && data.lastReport is string && data.lastReport.size() <= 500
+        && data.ownerId == request.auth.uid
+        && (data.updatedAt == request.time);
+    }
+
+    match /intel_map_pins/{pinId} {
+      allow get: if isOwner(existing()) && isValidId(pinId);
+      allow list: if isVerified() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(pinId) && isValidIntelMapPin(incoming()) && (incoming().id == pinId);
+      allow update: if isOwner(existing()) && isValidId(pinId) && isValidIntelMapPin(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId;
+      allow delete: if isOwner(existing()) && isValidId(pinId);
+    }
+
+    match /tactical_intel_entities/{entityId} {
+      allow get: if isOwner(existing()) && isValidId(entityId);
+      allow list: if isVerified() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(entityId)
+        && isValidTacticalIntelEntity(incoming())
+        && (incoming().id == entityId);
+      allow update: if isOwner(existing()) && isValidId(entityId)
+        && isValidTacticalIntelEntity(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'kind', 'callsign', 'title', 'status', 'lat', 'lng',
+          'region', 'host', 'latencyMs', 'coverageRadiusKm',
+          'assignedPersonaId', 'runtimeClass', 'lastReport', 'updatedAt'
+        ]);
+      allow delete: if isOwner(existing()) && isValidId(entityId);
+    }
+
+    match /game_scores/{scoreId} {
+      allow get: if isVerified();
+      allow list: if isVerified();
+      allow create: if isVerified() && isValidId(scoreId) && isValidGameScore(incoming()) && (incoming().id == scoreId);
+      allow delete: if isOwner(existing());
+      allow update: if false;
+    }
+
+    // Crusade Workspace: Historical Hermes VPS Health Telemetry Snapshot Validation
+    function isValidVpsTelemetryRecord(data) {
+      return data.keys().hasAll([
+          'id', 'nodeId', 'endpoint', 'source', 'status',
+          'latencyMs', 'cpuLoadPct', 'memoryPct', 'ownerId', 'recordedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'nodeId', 'endpoint', 'source', 'status',
+          'latencyMs', 'cpuLoadPct', 'loadAvg1m', 'memoryPct',
+          'memoryUsedGb', 'memoryTotalGb', 'uptimeSec',
+          'modelsCount', 'activeAgents', 'queueDepth', 'httpStatus',
+          'ownerId', 'recordedAt'
+        ])
+        && data.id is string && data.id.size() > 0 && data.id.size() <= 128 && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.nodeId is string && data.nodeId.size() > 0 && data.nodeId.size() <= 128
+        && data.endpoint is string && data.endpoint.size() <= 256
+        && data.source in ['hermes-vps', 'local-host']
+        && data.status in ['online', 'degraded', 'offline', 'local-fallback']
+        && data.latencyMs is number && data.latencyMs >= 0 && data.latencyMs <= 60000
+        && data.cpuLoadPct is number && data.cpuLoadPct >= 0 && data.cpuLoadPct <= 100
+        && (!('loadAvg1m' in data) || (data.loadAvg1m is number && data.loadAvg1m >= 0 && data.loadAvg1m <= 256))
+        && data.memoryPct is number && data.memoryPct >= 0 && data.memoryPct <= 100
+        && (!('memoryUsedGb' in data) || (data.memoryUsedGb is number && data.memoryUsedGb >= 0 && data.memoryUsedGb <= 1024))
+        && (!('memoryTotalGb' in data) || (data.memoryTotalGb is number && data.memoryTotalGb >= 0 && data.memoryTotalGb <= 1024))
+        && (!('uptimeSec' in data) || (data.uptimeSec is number && data.uptimeSec >= 0 && data.uptimeSec <= 1000000000))
+        && (!('modelsCount' in data) || (data.modelsCount is number && data.modelsCount >= 0 && data.modelsCount <= 500))
+        && (!('activeAgents' in data) || (data.activeAgents is number && data.activeAgents >= 0 && data.activeAgents <= 500))
+        && (!('queueDepth' in data) || (data.queueDepth is number && data.queueDepth >= 0 && data.queueDepth <= 10000))
+        && (!('httpStatus' in data) || data.httpStatus == null || (data.httpStatus is number && data.httpStatus >= 100 && data.httpStatus <= 599))
+        && data.ownerId == request.auth.uid
+        && (data.recordedAt == request.time);
+    }
+
+    match /vps_telemetry_history/{recordId} {
+      allow get: if isOwner(existing()) && isValidId(recordId);
+      allow list: if isVerified() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(recordId)
+        && isValidVpsTelemetryRecord(incoming())
+        && (incoming().id == recordId);
+      allow update: if false;
+      allow delete: if isOwner(existing()) && isValidId(recordId);
+    }
+
+    // Hermes SSH Terminal: User-Saved Bash Command Macro Validation
+    function isValidSshMacro(data) {
+      return data.keys().hasAll([
+          'id', 'name', 'description', 'commands', 'category', 'ownerId', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'name', 'description', 'commands', 'category', 'ownerId', 'updatedAt'
+        ])
+        && data.id is string && data.id.size() > 0 && data.id.size() <= 128 && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 80
+        && data.description is string && data.description.size() <= 240
+        && data.commands is string && data.commands.size() > 0 && data.commands.size() <= 2000
+        && data.category in ['docker', 'system', 'hermes', 'network', 'custom']
+        && data.ownerId == request.auth.uid
+        && (data.updatedAt == request.time);
+    }
+
+    match /ssh_macros/{macroId} {
+      allow get: if isOwner(existing()) && isValidId(macroId);
+      allow list: if isVerified() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(macroId)
+        && isValidSshMacro(incoming())
+        && (incoming().id == macroId);
+      allow update: if isOwner(existing()) && isValidId(macroId)
+        && isValidSshMacro(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'description', 'commands', 'category', 'updatedAt'
+        ]);
+      allow delete: if isOwner(existing()) && isValidId(macroId);
     }
   }
 }

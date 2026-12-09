@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { Persona, GeminiLiveVoice, GeminiVoiceMetadata } from '../types/persona';
+import { Persona, GeminiLiveVoice, GeminiVoiceMetadata, MoodDescriptor } from '../types/persona';
 import { GEMINI_LIVE_VOICES, getVoiceMetadata } from '../constants/voices';
+import { PRESET_MOODS, DEFAULT_MOOD } from '../constants/moods';
+import { MoodSelector } from './MoodSelector';
 import {
   Dialog,
   DialogContent,
@@ -58,10 +60,12 @@ const DEFAULT_PERSONA: Persona = {
   description: '',
   voice: 'Zephyr',
   systemInstruction: '',
+  mood: DEFAULT_MOOD,
   attributes: {
     tone: '',
     expertise: [],
     personality: '',
+    mood: DEFAULT_MOOD,
   },
   memory: [],
   notebookConfig: {
@@ -341,6 +345,73 @@ export function PersonaDialog({ persona, isOpen, onClose, onSave, mode }: Person
                     attributes: { ...formData.attributes, tone: e.target.value } 
                   })}
                 />
+              </div>
+            </div>
+
+            {/* Dynamic Mood Descriptor & Vocal Prosody Section */}
+            <div className="space-y-3 p-4 rounded-xl border border-[#dfc486]/30 bg-[#dfc486]/5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-[#dfc486]" />
+                    <Label className="text-sm font-semibold text-foreground">Mood Descriptor & Prosody</Label>
+                    <Badge variant="outline" className="text-[10px] bg-[#dfc486]/10 text-[#dfc486] border-[#dfc486]/30">
+                      Live Phonation
+                    </Badge>
+                  </div>
+                  <p className="text-[11px] text-muted-foreground mt-0.5">
+                    Modulates the system prompt tone, pitch, tempo, and phonation cadence in Gemini Live sessions.
+                  </p>
+                </div>
+
+                <MoodSelector
+                  persona={formData}
+                  currentMood={formData.mood || formData.attributes?.mood}
+                  onMoodChange={(newMood) => {
+                    setFormData({
+                      ...formData,
+                      mood: newMood,
+                      attributes: {
+                        ...formData.attributes,
+                        mood: newMood,
+                        tone: newMood.tone
+                      }
+                    });
+                  }}
+                  variant="button"
+                />
+              </div>
+
+              {/* Preset Quick Chips */}
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {PRESET_MOODS.map(m => {
+                  const isActive = (formData.mood?.id || formData.attributes?.mood?.id) === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => {
+                        setFormData({
+                          ...formData,
+                          mood: m,
+                          attributes: {
+                            ...formData.attributes,
+                            mood: m,
+                            tone: m.tone
+                          }
+                        });
+                      }}
+                      className={cn(
+                        "px-2.5 py-1 rounded text-xs font-mono border transition-all text-left",
+                        isActive
+                          ? "bg-[#dfc486] text-black border-[#dfc486] font-semibold shadow-xs"
+                          : "bg-background/80 hover:bg-background border-border text-muted-foreground hover:text-foreground"
+                      )}
+                    >
+                      {m.label} ({m.prosody.pitch}/{m.prosody.tempo})
+                    </button>
+                  );
+                })}
               </div>
             </div>
 

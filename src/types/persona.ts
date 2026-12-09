@@ -23,6 +23,30 @@ export interface GeminiVoiceMetadata {
   color?: string;
 }
 
+export type MoodPitch = 'deep' | 'low' | 'neutral' | 'elevated' | 'high';
+export type MoodTempo = 'very slow' | 'slow' | 'measured' | 'normal' | 'brisk' | 'rapid';
+export type MoodCadence = 'solemn' | 'architectural' | 'staccato' | 'lyrical' | 'flowing' | 'bouncy' | 'commanding';
+export type MoodEnergy = 'subdued' | 'calm' | 'focused' | 'vibrant' | 'intense' | 'feverish';
+export type MoodInflection = 'formal' | 'inquisitive' | 'commanding' | 'cynical' | 'poetic' | 'warm';
+
+export interface MoodProsodyParams {
+  pitch: MoodPitch | string;
+  tempo: MoodTempo | string;
+  cadence: MoodCadence | string;
+  energy: MoodEnergy | string;
+  inflection: MoodInflection | string;
+}
+
+export interface MoodDescriptor {
+  id: string;
+  label: string;
+  tone: string;
+  prosody: MoodProsodyParams;
+  prosodyDirective: string;
+  badgeColor?: string;
+  icon?: string;
+}
+
 export interface Persona {
   id: string;
   name: string;
@@ -31,11 +55,14 @@ export interface Persona {
   voice: GeminiLiveVoice;
   synthesisEngine?: string; // Specific synthesis engine (e.g., 'Gemini-Voice-1.0' or custom model)
   systemInstruction: string;
+  mood?: MoodDescriptor; // Active dynamic mood descriptor for live prosody conditioning
   attributes: {
     tone: string;
     expertise: string[];
     personality: string;
+    mood?: MoodDescriptor;
   };
+  availableMoods?: MoodDescriptor[];
   memory: string[];
   armorSlot?: number;
   traits?: string[];
