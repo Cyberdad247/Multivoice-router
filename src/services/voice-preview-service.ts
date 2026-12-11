@@ -73,7 +73,8 @@ class VoicePreviewService {
     this.isPlaying = false;
     this.notify();
 
-    const cacheKey = `${persona.id}-${persona.voice}-${customText || 'default'}`;
+    const activeMood = persona.mood || persona.attributes?.mood;
+    const cacheKey = `${persona.id}-${persona.voice}-${activeMood?.id || 'default'}-${customText || 'default'}`;
 
     try {
       let audioBase64: string;
@@ -93,6 +94,7 @@ class VoicePreviewService {
             name: persona.name,
             role: persona.role,
             tone: persona.attributes.tone,
+            mood: activeMood,
             text: customText
           })
         });

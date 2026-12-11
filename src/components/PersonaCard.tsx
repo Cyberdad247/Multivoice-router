@@ -1,4 +1,4 @@
-import { Persona } from '../types/persona';
+import { Persona, MoodDescriptor } from '../types/persona';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/card';
 import { Badge } from './ui/badge';
 import { Brain, Mic2, Sparkles, Edit2, Radio } from 'lucide-react';
@@ -6,17 +6,19 @@ import { cn } from '../lib/utils';
 import { Button } from './ui/button';
 import { getVoiceMetadata } from '../constants/voices';
 import { PlayVoicePreviewButton } from './PlayVoicePreviewButton';
+import { MoodSelector } from './MoodSelector';
 
 interface PersonaCardProps {
   persona: Persona;
   isSelected: boolean;
   onSelect: (persona: Persona) => void;
   onEdit: (persona: Persona) => void;
+  onMoodChange?: (personaId: string, newMood: MoodDescriptor) => void;
   disabled?: boolean;
   key?: string;
 }
 
-export function PersonaCard({ persona, isSelected, onSelect, onEdit, disabled }: PersonaCardProps) {
+export function PersonaCard({ persona, isSelected, onSelect, onEdit, onMoodChange, disabled }: PersonaCardProps) {
   return (
     <Card 
       className={cn(
@@ -98,6 +100,17 @@ export function PersonaCard({ persona, isSelected, onSelect, onEdit, disabled }:
           <span className="text-primary font-semibold truncate">
             {persona.synthesisEngine || 'Gemini-Voice-Live-2.0'}
           </span>
+        </div>
+
+        <div className="mt-2 flex items-center justify-between gap-1.5">
+          <MoodSelector
+            persona={persona}
+            currentMood={persona.mood || persona.attributes?.mood}
+            onMoodChange={(newMood) => onMoodChange?.(persona.id, newMood)}
+            variant="compact"
+            disabled={disabled}
+            className="w-full justify-between"
+          />
         </div>
 
         <div className="mt-3 pt-2.5 border-t border-border/40 flex items-center justify-between gap-2">

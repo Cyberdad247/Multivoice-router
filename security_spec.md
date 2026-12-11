@@ -22,3 +22,13 @@
 
 ## Test Runner (Planned)
 The `firestore.rules.test.ts` will verify these rejections using the Firebase Emulator / local testing patterns.
+
+## VPS Telemetry History (`vps_telemetry_history`) Invariants
+- Every record is strictly owner-scoped (`ownerId == request.auth.uid`) and requires a verified email (`request.auth.token.email_verified == true`).
+- Records are strictly immutable after creation (`allow update: if false`) so historical telemetry metrics cannot be forged retroactively.
+- Strict schema allowlist (`hasOnly`) prevents shadow fields, numeric bounds constrain percentages (`0..100`) and latency (`0..60000`), and `recordedAt` must equal `request.time`.
+
+## SSH Command Macros (`ssh_macros`) Invariants
+- Every macro is strictly owner-scoped (`ownerId == request.auth.uid`) and requires a verified email (`request.auth.token.email_verified == true`).
+- `id` and `ownerId` are immutable on updates; only `name`, `description`, `commands`, `category`, and `updatedAt` may be modified, with `updatedAt == request.time`.
+- Strict length and enum constraints enforce `name` (1..80), `description` (<=240), `commands` (1..2000), and `category` in `['docker', 'system', 'hermes', 'network', 'custom']`.

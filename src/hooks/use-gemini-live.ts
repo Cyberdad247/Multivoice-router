@@ -1,775 +1,1228 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { GoogleGenAI, Modality, LiveServerMessage, Type } from '@google/genai';
-import { Persona } from '../types/persona';
-import { float32ToInt16, arrayBufferToBase64, base64ToArrayBuffer, int16ToFloat32 } from '../lib/audio-utils';
+import { Persona, MoodDescriptor } from '../types/persona';
+import {
+  float32ToInt16,
+  arrayBufferToBase64,
+  base64ToArrayBuffer,
+  int16ToFloat32,
+  createPlayableAudioUrl,
+} from '../lib/audio-utils';
 import { ragService } from '../services/rag-service';
+import { getPersonaDefaultMood, buildMoodProsodyDirective } from '../constants/moods';
 import { toast } from 'sonner';
 
-const SAMPLE_RATE = 16000;
+const INPUT_SAMPLE_RATE = 16000;
+const OUTPUT_SAMPLE_RATE = 24000;
+
+export type LiveTransportMode = 'live-ws' | 'fallback-turn' | 'live-silent';
+
+export interface LiveExecutionArtifact {
+  id: string;
+  task: string;
+  items: Array<
+    | { type: 'text' | 'code'; text: string }
+    | { type: 'result'; text: string; outcome?: string }
+    | { type: 'image'; mimeType: string; data: string }
+  >;
+  createdAt: string;
+}
+
+export interface LiveTranscriptEntry {
+  id: string;
+  role: 'user' | 'model';
+  text: string;
+  transport?: LiveTransportMode;
+  finalized?: boolean;
+}
+
+function buildPersonaSystemInstruction(persona: Persona, mood: MoodDescriptor): string {
+  const fileSources = persona.sources?.filter((s) => s.type === 'file') || [];
+  let sourceContext = '';
+  if (fileSources.length > 0) {
+    sourceContext =
+      '\n\n### ATTACHED DOCUMENTS (NotebookLM Context):\n' +
+      fileSources.map((s) => `[Source: ${s.name}]\n${s.content}`).join('\n\n---\n\n');
+  }
+
+  const moodDirective = buildMoodProsodyDirective(mood);
+
+  return (
+    persona.systemInstruction +
+    '\n\nYour memory includes: ' +
+    persona.memory.join('. ') +
+    sourceContext +
+    moodDirective +
+    "\n\n[RAG & NOTEBOOKLM CLOUD BRAIN ACTIVE]: You have access to a live RAG memory bank and NotebookLM Cloud Brain. Whenever asked about your past experiences, specialized expertise, philosophy, or notes, call 'query_persona_rag' to retrieve relevant memories." +
+    "\n\n[DELEGATED PYTHON EXECUTION]: For calculations, data analysis, or matplotlib charts, call 'execute_python_task' with a self-contained task description." +
+    (persona.notebookConfig?.enabled
+      ? `\n\nCLOUD BRAIN (Notebook): Linked to Google Doc (ID: ${persona.notebookConfig.id}). Use 'query_cloud_brain' to retrieve long-term context and 'write_to_cloud_brain' to save important insights.`
+      : '') +
+    '\n\nUse provided documents and URLs to ground responses accurately.'
+  );
+}
+
+function buildPersonaTools(persona: Persona) {
+  const urlSources = persona.sources?.filter((s) => s.type === 'url').map((s) => s.url) || [];
+  const declarations: any[] = [
+    {
+      name: 'execute_python_task',
+      description:
+        'Delegate calculations, data analysis, or matplotlib plotting to managed Python execution. Supply a self-contained task with all needed data. Never include credentials.',
+      parameters: {
+        type: 'OBJECT',
+        properties: {
+          task: {
+            type: 'STRING',
+            description: 'Self-contained calculation or plotting task (max 8000 characters).',
+          },
+        },
+        required: ['task'],
+      },
+    },
+    {
+      name: 'query_persona_rag',
+      description:
+        'Search and retrieve persona-specific memories, character attributes, domain expertise, and NotebookLM Cloud Brain notes.',
+      parameters: {
+        type: 'OBJECT',
+        properties: {
+          query: { type: 'STRING', description: 'The search query or concept to look up.' },
+          category: {
+            type: 'STRING',
+            description: 'Optional category filter: all, memory, attribute, cloudbrain, or source',
+          },
+        },
+        required: ['query'],
+      },
+    },
+    {
+      name: 'list_tailscale_devices',
+      description: "List all devices in the user's Tailscale network (tailnet).",
+      parameters: { type: 'OBJECT', properties: {} },
+    },
+    {
+      name: 'get_rustdesk_info',
+      description: 'Get connection information for the linked RustDesk remote desktop agent.',
+      parameters: { type: 'OBJECT', properties: {} },
+    },
+    {
+      name: 'execute_superpower_skill',
+      description:
+        'Activate an advanced software engineering or verification skill (systematic-debugging, test-driven-development, multi-turn-planning, browser-devtools-inspector).',
+      parameters: {
+        type: 'OBJECT',
+        properties: {
+          skillId: { type: 'STRING' },
+          problemStatement: { type: 'STRING' },
+        },
+        required: ['skillId', 'problemStatement'],
+      },
+    },
+    {
+      name: 'dispatch_subagent',
+      description: 'Fork context into an ephemeral isolated subagent for verification or research.',
+      parameters: {
+        type: 'OBJECT',
+        properties: {
+          taskGoal: { type: 'STRING' },
+          subagentType: { type: 'STRING' },
+        },
+        required: ['taskGoal'],
+      },
+    },
+    {
+      name: 'query_colibri_moe',
+      description: 'Query the local Colibri tiered MoE inference engine on the local mesh.',
+      parameters: {
+        type: 'OBJECT',
+        properties: { prompt: { type: 'STRING' } },
+        required: ['prompt'],
+      },
+    },
+    {
+      name: 'compress_context_omniroute',
+      description: 'Compress text using OmniRoute RTK + Caveman compression.',
+      parameters: {
+        type: 'OBJECT',
+        properties: { text: { type: 'STRING' } },
+        required: ['text'],
+      },
+    },
+  ];
+
+  if (persona.bridgeConfig?.enabled) {
+    declarations.push({
+      name: 'query_bridge',
+      description: "Query the linked Rust bridge on the user's Tailscale network.",
+      parameters: {
+        type: 'OBJECT',
+        properties: {
+          path: { type: 'STRING' },
+          method: { type: 'STRING' },
+          data: { type: 'OBJECT' },
+        },
+        required: ['path'],
+      },
+    });
+  }
+
+  if (persona.notebookConfig?.enabled) {
+    declarations.push(
+      {
+        name: 'query_cloud_brain',
+        description: 'Read contents of your linked Google Doc Cloud Brain.',
+        parameters: { type: 'OBJECT', properties: {} },
+      },
+      {
+        name: 'write_to_cloud_brain',
+        description: 'Save a new thought, memory, or log entry to your persistent Cloud Brain.',
+        parameters: {
+          type: 'OBJECT',
+          properties: { content: { type: 'STRING' } },
+          required: ['content'],
+        },
+      }
+    );
+  }
+
+  return [
+    ...(urlSources.length > 0 ? [{ urlContext: { urls: urlSources } }] : []),
+    { functionDeclarations: declarations },
+  ];
+}
 
 export function useGeminiLive(persona: Persona) {
   const [isConnected, setIsConnected] = useState(false);
   const [isConnecting, setIsConnecting] = useState(false);
-  const [transcription, setTranscription] = useState<{ role: 'user' | 'model'; text: string }[]>([]);
+  const [transportMode, setTransportMode] = useState<LiveTransportMode>('live-ws');
+  const [silentOutputMode, setSilentOutputMode] = useState(false);
+  const [isFallbackRecording, setIsFallbackRecording] = useState(false);
+  const [isFallbackProcessing, setIsFallbackProcessing] = useState(false);
+  const [transcription, setTranscription] = useState<LiveTranscriptEntry[]>([]);
+  const [executionArtifacts, setExecutionArtifacts] = useState<LiveExecutionArtifact[]>([]);
   const [audioLevel, setAudioLevel] = useState(0);
+
+  const [activeMood, setActiveMood] = useState<MoodDescriptor>(
+    persona.mood || persona.attributes?.mood || getPersonaDefaultMood(persona.id)
+  );
+
+  const personaRef = useRef(persona);
+  useEffect(() => {
+    personaRef.current = persona;
+    if (persona.mood) {
+      setActiveMood(persona.mood);
+    } else if (persona.attributes?.mood) {
+      setActiveMood(persona.attributes.mood);
+    }
+  }, [persona]);
+
+  const activeMoodRef = useRef(activeMood);
+  useEffect(() => {
+    activeMoodRef.current = activeMood;
+  }, [activeMood]);
+
+  const silentModeRef = useRef(silentOutputMode);
+  useEffect(() => {
+    silentModeRef.current = silentOutputMode;
+  }, [silentOutputMode]);
 
   const transcriptionRef = useRef(transcription);
   useEffect(() => {
     transcriptionRef.current = transcription;
   }, [transcription]);
 
-  const sessionRef = useRef<any>(null);
-  const audioContextRef = useRef<AudioContext | null>(null);
+  // Chronological turn slot reservation refs (Cyberdad247/gemini-live PR #3 ordering guarantee)
+  const openUserRecordIdRef = useRef<string | null>(null);
+  const openModelRecordIdRef = useRef<string | null>(null);
+  const seenToolCallIdsRef = useRef<Set<string>>(new Set());
+
+  // WebSocket & Audio refs (separate 16kHz input and 24kHz gapless scheduled output)
+  const wsRef = useRef<WebSocket | null>(null);
+  const inputAudioCtxRef = useRef<AudioContext | null>(null);
+  const outputAudioCtxRef = useRef<AudioContext | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
   const processorRef = useRef<ScriptProcessorNode | null>(null);
   const sourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
-  const audioQueueRef = useRef<Float32Array[]>([]);
-  const isPlayingRef = useRef(false);
+  const muteGainRef = useRef<GainNode | null>(null);
+  const nextStartTimeRef = useRef<number>(0);
+  const activeSourcesRef = useRef<Set<AudioBufferSourceNode>>(new Set());
+  const manualDisconnectRef = useRef<boolean>(false);
 
-  const stopAudio = useCallback(() => {
-    if (processorRef.current) processorRef.current.disconnect();
-    if (sourceRef.current) sourceRef.current.disconnect();
-    if (audioContextRef.current?.state !== 'closed') {
-      audioContextRef.current?.close();
-    }
-    audioContextRef.current = null;
-    processorRef.current = null;
-    sourceRef.current = null;
-  }, []);
+  // Fallback turn-based voice recorder & playback refs
+  const fallbackRecorderRef = useRef<MediaRecorder | null>(null);
+  const fallbackChunksRef = useRef<Blob[]>([]);
+  const fallbackAudioElRef = useRef<HTMLAudioElement | null>(null);
 
-  const playNextInQueue = useCallback(() => {
-    if (audioQueueRef.current.length === 0 || isPlayingRef.current || !audioContextRef.current) {
-      return;
-    }
-
-    isPlayingRef.current = true;
-    const chunk = audioQueueRef.current.shift()!;
-
-    // Calculate model audio level for conversation intensity
-    let sum = 0;
-    for (let i = 0; i < chunk.length; i++) {
-      sum += chunk[i] * chunk[i];
-    }
-    const modelLevel = Math.min(1, Math.sqrt(sum / chunk.length) * 2.2);
-    setAudioLevel(prev => Math.max(prev * 0.4, modelLevel));
-
-    const audioBuffer = audioContextRef.current.createBuffer(1, chunk.length, SAMPLE_RATE);
-    audioBuffer.getChannelData(0).set(chunk);
-
-    const source = audioContextRef.current.createBufferSource();
-    source.buffer = audioBuffer;
-    source.connect(audioContextRef.current.destination);
-    source.onended = () => {
-      isPlayingRef.current = false;
-      if (audioQueueRef.current.length === 0) {
-        setAudioLevel(prev => prev * 0.2);
-      }
-      playNextInQueue();
-    };
-    source.start();
-  }, []);
-
-  const updateConfig = useCallback((newPersona: Persona) => {
-    if (!sessionRef.current || !isConnected) return;
-
-    // Prepare sources for context
-    const urlSources = newPersona.sources?.filter(s => s.type === 'url').map(s => s.url) || [];
-    const fileSources = newPersona.sources?.filter(s => s.type === 'file') || [];
-    
-    let sourceContext = "";
-    if (fileSources.length > 0) {
-      sourceContext = "\n\n### ATTACHED DOCUMENTS (NotebookLM Context):\n" + 
-        fileSources.map(s => `[Source: ${s.name}]\n${s.content}`).join("\n\n---\n\n");
-    }
-
-    sessionRef.current.sendRealtimeInput({
-      config: {
-        speechConfig: {
-          voiceConfig: { prebuiltVoiceConfig: { voiceName: newPersona.voice } },
-        },
-        systemInstruction: newPersona.systemInstruction + 
-          "\n\nYour memory includes: " + newPersona.memory.join(". ") + 
-          sourceContext +
-          "\n\n[RAG & NOTEBOOKLM CLOUD BRAIN ACTIVE]: You have access to a live RAG Retrieval-Augmented Generation system. Whenever asked about your past, your core tenets, your specialized domain knowledge, or NotebookLM notes, use the 'query_persona_rag' tool to retrieve relevant memories and maintain total character consistency." +
-          "\n\nPlease use the provided documents and URLs to ground your responses. If asked about specific details from the sources, refer to them accurately.",
-        tools: [
-          ...(urlSources.length > 0 ? [{ urlContext: { urls: urlSources } }] : []),
-          ...(newPersona.bridgeConfig?.enabled ? [{
-            functionDeclarations: [{
-              name: 'query_bridge',
-              description: 'Query the linked Rust bridge on the user\'s Tailscale network to perform actions or retrieve device data.',
-              parameters: {
-                type: Type.OBJECT,
-                properties: {
-                  path: { type: Type.STRING, description: 'The API path to query (e.g. /status, /sensors, /control)' },
-                  method: { type: Type.STRING, description: 'HTTP method (GET, POST, etc.)' },
-                  data: { type: Type.OBJECT, description: 'Payload for POST/PUT requests' }
-                },
-                required: ['path']
-              }
-            }]
-          }] : []),
-          {
-            functionDeclarations: [
-              {
-                name: 'query_persona_rag',
-                description: 'Search and retrieve persona-specific memories, character attributes, domain expertise, and NotebookLM Cloud Brain notes to maintain character consistency and recall specific facts.',
-                parameters: {
-                  type: Type.OBJECT,
-                  properties: {
-                    query: { type: Type.STRING, description: 'The search query or concept to look up in the persona memory bank' },
-                    category: { type: Type.STRING, description: 'Optional category filter: all, memory, attribute, cloudbrain, or source' }
-                  },
-                  required: ['query']
-                }
-              },
-              {
-                name: 'list_tailscale_devices',
-                description: 'List all devices in the user\'s Tailscale network (tailnet) to check their status and hostnames.',
-                parameters: { type: Type.OBJECT, properties: {} }
-              },
-              {
-                name: 'get_rustdesk_info',
-                description: 'Get connection information for the linked RustDesk remote desktop agent.',
-                parameters: { type: Type.OBJECT, properties: {} }
-              },
-              {
-                name: 'execute_superpower_skill',
-                description: 'Activate an advanced software engineering or verification skill from obra/superpowers (e.g. systematic-debugging, test-driven-development, multi-turn-planning, browser-devtools-inspector) to perform disciplined, multi-phase problem solving.',
-                parameters: {
-                  type: Type.OBJECT,
-                  properties: {
-                    skillId: { type: Type.STRING, description: 'The skill ID: systematic-debugging, test-driven-development, multi-turn-planning, or browser-devtools-inspector' },
-                    problemStatement: { type: Type.STRING, description: 'The target technical problem or task to solve' }
-                  },
-                  required: ['skillId', 'problemStatement']
-                }
-              },
-              {
-                name: 'dispatch_subagent',
-                description: 'Fork context into an ephemeral, isolated subagent to conduct independent code verification or research.',
-                parameters: {
-                  type: Type.OBJECT,
-                  properties: {
-                    taskGoal: { type: Type.STRING, description: 'The isolated task or objective for the subagent' },
-                    subagentType: { type: Type.STRING, description: 'code-verifier, researcher, debugger, or security-auditor' }
-                  },
-                  required: ['taskGoal']
-                }
-              },
-              {
-                name: 'query_colibri_moe',
-                description: 'Query the local JustVugg/colibri tiered MoE inference engine (GLM-5.2-MoE-744B with NVMe/RAM/VRAM weight streaming) on the local mesh.',
-                parameters: {
-                  type: Type.OBJECT,
-                  properties: {
-                    prompt: { type: Type.STRING, description: 'The prompt or reasoning query for Colibri MoE' }
-                  },
-                  required: ['prompt']
-                }
-              },
-              {
-                name: 'compress_context_omniroute',
-                description: 'Compress text or documents using diegosouzapw/OmniRoute RTK + Caveman compression to optimize tokens.',
-                parameters: {
-                  type: Type.OBJECT,
-                  properties: {
-                    text: { type: Type.STRING, description: 'Text to compress' }
-                  },
-                  required: ['text']
-                }
-              }
-            ]
-          }
-        ],
+  const clearScheduledOutput = useCallback(() => {
+    activeSourcesRef.current.forEach((src) => {
+      try {
+        src.stop();
+        src.disconnect();
+      } catch {
+        // ignore already stopped
       }
     });
-    
-    toast.success(`Switched to ${newPersona.name}`);
-  }, [isConnected]);
+    activeSourcesRef.current.clear();
+    if (outputAudioCtxRef.current) {
+      nextStartTimeRef.current = outputAudioCtxRef.current.currentTime;
+    } else {
+      nextStartTimeRef.current = 0;
+    }
+  }, []);
+
+  const stopAudio = useCallback(() => {
+    clearScheduledOutput();
+
+    if (processorRef.current) {
+      processorRef.current.onaudioprocess = null;
+      try {
+        processorRef.current.disconnect();
+      } catch {
+        // ignore
+      }
+      processorRef.current = null;
+    }
+    if (sourceRef.current) {
+      try {
+        sourceRef.current.disconnect();
+      } catch {
+        // ignore
+      }
+      sourceRef.current = null;
+    }
+    if (muteGainRef.current) {
+      try {
+        muteGainRef.current.disconnect();
+      } catch {
+        // ignore
+      }
+      muteGainRef.current = null;
+    }
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((t) => t.stop());
+      mediaStreamRef.current = null;
+    }
+    if (inputAudioCtxRef.current && inputAudioCtxRef.current.state !== 'closed') {
+      inputAudioCtxRef.current.close().catch(() => {});
+    }
+    inputAudioCtxRef.current = null;
+
+    if (outputAudioCtxRef.current && outputAudioCtxRef.current.state !== 'closed') {
+      outputAudioCtxRef.current.close().catch(() => {});
+    }
+    outputAudioCtxRef.current = null;
+    setAudioLevel(0);
+  }, [clearScheduledOutput]);
+
+  const schedulePcmOutput = useCallback((base64Audio: string) => {
+    if (silentModeRef.current) return;
+    if (!outputAudioCtxRef.current || outputAudioCtxRef.current.state === 'closed') {
+      outputAudioCtxRef.current = new AudioContext({ sampleRate: OUTPUT_SAMPLE_RATE });
+      nextStartTimeRef.current = outputAudioCtxRef.current.currentTime;
+    }
+    const ctx = outputAudioCtxRef.current;
+    if (ctx.state === 'suspended') {
+      ctx.resume().catch(() => {});
+    }
+
+    const arrayBuffer = base64ToArrayBuffer(base64Audio);
+    const float32Data = int16ToFloat32(new Int16Array(arrayBuffer));
+    if (float32Data.length === 0) return;
+
+    // Visualizer intensity from model audio
+    let sum = 0;
+    for (let i = 0; i < float32Data.length; i++) {
+      sum += float32Data[i] * float32Data[i];
+    }
+    const modelLevel = Math.min(1, Math.sqrt(sum / float32Data.length) * 2.2);
+    setAudioLevel((prev) => Math.max(prev * 0.4, modelLevel));
+
+    const audioBuffer = ctx.createBuffer(1, float32Data.length, OUTPUT_SAMPLE_RATE);
+    audioBuffer.getChannelData(0).set(float32Data);
+
+    const source = ctx.createBufferSource();
+    source.buffer = audioBuffer;
+    source.connect(ctx.destination);
+
+    const startTime = Math.max(ctx.currentTime + 0.015, nextStartTimeRef.current);
+    nextStartTimeRef.current = startTime + audioBuffer.duration;
+    activeSourcesRef.current.add(source);
+
+    source.onended = () => {
+      activeSourcesRef.current.delete(source);
+      if (activeSourcesRef.current.size === 0) {
+        setAudioLevel((prev) => prev * 0.2);
+      }
+    };
+    source.start(startTime);
+  }, []);
+
+  const appendOrUpdateTranscript = useCallback(
+    (role: 'user' | 'model', chunk: string, transport: LiveTransportMode = 'live-ws') => {
+      const clean = chunk;
+      if (!clean) return;
+      const slotRef = role === 'user' ? openUserRecordIdRef : openModelRecordIdRef;
+
+      if (!slotRef.current) {
+        const newId = `${role}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        slotRef.current = newId;
+        setTranscription((prev) => [
+          ...prev,
+          { id: newId, role, text: clean, transport, finalized: false },
+        ]);
+      } else {
+        const targetId = slotRef.current;
+        setTranscription((prev) =>
+          prev.map((entry) =>
+            entry.id === targetId ? { ...entry, text: `${entry.text}${clean}` } : entry
+          )
+        );
+      }
+    },
+    []
+  );
+
+  const closeTranscriptSlot = useCallback((role: 'user' | 'model') => {
+    const slotRef = role === 'user' ? openUserRecordIdRef : openModelRecordIdRef;
+    if (!slotRef.current) return;
+    const targetId = slotRef.current;
+    slotRef.current = null;
+    setTranscription((prev) =>
+      prev.map((entry) => (entry.id === targetId ? { ...entry, finalized: true } : entry))
+    );
+  }, []);
+
+  const sendToolResponse = useCallback((functionResponses: any[]) => {
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: 'tool_response', functionResponses }));
+    }
+  }, []);
+
+  const handleToolCalls = useCallback(
+    async (functionCalls: any[]) => {
+      const currentPersona = personaRef.current;
+
+      for (const call of functionCalls) {
+        if (call.id && seenToolCallIdsRef.current.has(call.id)) {
+          continue;
+        }
+        if (call.id) seenToolCallIdsRef.current.add(call.id);
+
+        // Close current model text segment before tool execution so chronological order stays preamble -> tool -> continuation
+        closeTranscriptSlot('model');
+
+        if (call.name === 'execute_python_task') {
+          try {
+            const task = String((call.args as any)?.task || '').trim();
+            toast.info(`Executing managed Python task for ${currentPersona.name}...`);
+            const res = await fetch('/api/ai/live/delegate-python', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ task }),
+            });
+            const data = await res.json();
+            if (Array.isArray(data.items) && data.items.length > 0) {
+              setExecutionArtifacts((prev) => [
+                {
+                  id: `py-${Date.now()}`,
+                  task,
+                  items: data.items,
+                  createdAt: new Date().toISOString(),
+                },
+                ...prev.slice(0, 11),
+              ]);
+            }
+            sendToolResponse([
+              {
+                name: 'execute_python_task',
+                id: call.id,
+                response: {
+                  ok: Boolean(data.ok),
+                  summary: data.summary || data.error || 'Completed',
+                  plotCount: (data.items || []).filter((i: any) => i.type === 'image').length,
+                },
+              },
+            ]);
+          } catch (err: any) {
+            sendToolResponse([
+              {
+                name: 'execute_python_task',
+                id: call.id,
+                response: { ok: false, error: err?.message || 'Python execution failed' },
+              },
+            ]);
+          }
+          continue;
+        }
+
+        if (call.name === 'query_bridge') {
+          try {
+            const response = await fetch('/api/bridge/query', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                ip: currentPersona.bridgeConfig?.ip,
+                port: currentPersona.bridgeConfig?.port,
+                protocol: currentPersona.bridgeConfig?.protocol,
+                ...(call.args || {}),
+              }),
+            });
+            const result = await response.json();
+            sendToolResponse([{ name: 'query_bridge', response: { result }, id: call.id }]);
+          } catch {
+            sendToolResponse([
+              { name: 'query_bridge', response: { error: 'Failed to reach bridge' }, id: call.id },
+            ]);
+          }
+          continue;
+        }
+
+        if (call.name === 'list_tailscale_devices') {
+          try {
+            const response = await fetch('/api/tailscale/devices');
+            const data = await response.json();
+            const devices = Array.isArray(data) ? data : data?.devices || [];
+            sendToolResponse([
+              {
+                name: 'list_tailscale_devices',
+                response: { configured: data?.configured ?? devices.length > 0, devices },
+                id: call.id,
+              },
+            ]);
+          } catch {
+            sendToolResponse([
+              {
+                name: 'list_tailscale_devices',
+                response: { configured: false, devices: [], error: 'Tailscale unreachable' },
+                id: call.id,
+              },
+            ]);
+          }
+          continue;
+        }
+
+        if (call.name === 'get_rustdesk_info') {
+          sendToolResponse([
+            {
+              name: 'get_rustdesk_info',
+              response: {
+                enabled: currentPersona.rustDeskConfig?.enabled || false,
+                id: currentPersona.rustDeskConfig?.id,
+                server: currentPersona.rustDeskConfig?.server,
+                deepLink: `rustdesk://${currentPersona.rustDeskConfig?.id}`,
+              },
+              id: call.id,
+            },
+          ]);
+          continue;
+        }
+
+        if (call.name === 'query_persona_rag') {
+          try {
+            const queryText = (call.args as any)?.query || '';
+            const categoryFilter = (call.args as any)?.category || 'all';
+            const results = await ragService.searchPersonaRag(currentPersona, queryText, {
+              category: categoryFilter,
+              topK: 4,
+              emitTelemetry: true,
+            });
+            const groundingContext = ragService.buildGroundingContext(results);
+            sendToolResponse([
+              {
+                name: 'query_persona_rag',
+                response: {
+                  found: results.length > 0,
+                  retrievedContext: groundingContext,
+                  memoriesCount: results.length,
+                },
+                id: call.id,
+              },
+            ]);
+            if (results.length > 0) {
+              toast.info(
+                `${currentPersona.name} recalled: "${results[0].chunk.title}" (${Math.round(results[0].similarity * 100)}%)`
+              );
+            }
+          } catch {
+            sendToolResponse([
+              { name: 'query_persona_rag', response: { error: 'RAG retrieval failed' }, id: call.id },
+            ]);
+          }
+          continue;
+        }
+
+        if (call.name === 'query_cloud_brain') {
+          try {
+            const response = await fetch(`/api/google/drive/file/${currentPersona.notebookConfig?.id}`);
+            const data = await response.json();
+            sendToolResponse([
+              { name: 'query_cloud_brain', response: { content: data.content }, id: call.id },
+            ]);
+          } catch {
+            sendToolResponse([
+              { name: 'query_cloud_brain', response: { error: 'Cloud Brain unavailable' }, id: call.id },
+            ]);
+          }
+          continue;
+        }
+
+        if (call.name === 'write_to_cloud_brain') {
+          try {
+            const contentToSave = (call.args as any)?.content || '';
+            if (currentPersona.notebookConfig?.id) {
+              await fetch('/api/google/notebook/append', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  docId: currentPersona.notebookConfig.id,
+                  content: contentToSave,
+                }),
+              });
+            }
+            await ragService.addMemoryToCloudBrain(currentPersona, {
+              title: `Live Session Log (${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})`,
+              content: contentToSave,
+              category: 'cloudbrain',
+              tags: ['live_session', 'cloudbrain'],
+            });
+            sendToolResponse([
+              {
+                name: 'write_to_cloud_brain',
+                response: { status: 'Memory persisted to Cloud Brain & vector indexed' },
+                id: call.id,
+              },
+            ]);
+          } catch {
+            sendToolResponse([
+              { name: 'write_to_cloud_brain', response: { error: 'Failed to write Cloud Brain' }, id: call.id },
+            ]);
+          }
+          continue;
+        }
+
+        if (call.name === 'execute_superpower_skill') {
+          try {
+            const { skillId, problemStatement } = call.args as any;
+            const res = await fetch('/api/superpowers/execute', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                skillId,
+                problemStatement,
+                personaName: currentPersona.name,
+                personaRole: currentPersona.role,
+              }),
+            });
+            const result = await res.json();
+            sendToolResponse([
+              {
+                name: 'execute_superpower_skill',
+                response: {
+                  phases: result.phases,
+                  finalSynthesis: result.finalSynthesis,
+                },
+                id: call.id,
+              },
+            ]);
+          } catch {
+            sendToolResponse([
+              {
+                name: 'execute_superpower_skill',
+                response: { error: 'Failed to execute superpower skill' },
+                id: call.id,
+              },
+            ]);
+          }
+          continue;
+        }
+
+        if (call.name === 'dispatch_subagent') {
+          try {
+            const { taskGoal, subagentType } = call.args as any;
+            const res = await fetch('/api/superpowers/subagent', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ taskGoal, subagentType }),
+            });
+            const result = await res.json();
+            sendToolResponse([
+              {
+                name: 'dispatch_subagent',
+                response: { subagentId: result.id, result: result.result },
+                id: call.id,
+              },
+            ]);
+          } catch {
+            sendToolResponse([
+              { name: 'dispatch_subagent', response: { error: 'Subagent dispatch failed' }, id: call.id },
+            ]);
+          }
+          continue;
+        }
+
+        if (call.name === 'query_colibri_moe') {
+          try {
+            const res = await fetch('/api/colibri/infer', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ prompt: (call.args as any)?.prompt || '' }),
+            });
+            const result = await res.json();
+            sendToolResponse([
+              { name: 'query_colibri_moe', response: { reasoning: result.answer }, id: call.id },
+            ]);
+          } catch {
+            sendToolResponse([
+              { name: 'query_colibri_moe', response: { error: 'Colibri MoE unavailable' }, id: call.id },
+            ]);
+          }
+          continue;
+        }
+
+        if (call.name === 'compress_context_omniroute') {
+          try {
+            const res = await fetch('/api/omniroute/compress', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ text: (call.args as any)?.text || '', method: 'rtk_caveman' }),
+            });
+            const result = await res.json();
+            sendToolResponse([
+              {
+                name: 'compress_context_omniroute',
+                response: { compressedText: result.compressedText },
+                id: call.id,
+              },
+            ]);
+          } catch {
+            sendToolResponse([
+              { name: 'compress_context_omniroute', response: { error: 'Compression failed' }, id: call.id },
+            ]);
+          }
+        }
+      }
+    },
+    [closeTranscriptSlot, sendToolResponse]
+  );
+
+  const startMicrophonePipeline = useCallback(async () => {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    mediaStreamRef.current = stream;
+
+    const inputCtx = new AudioContext({ sampleRate: INPUT_SAMPLE_RATE });
+    inputAudioCtxRef.current = inputCtx;
+
+    // Output context at 24kHz for gapless Gemini Live audio
+    outputAudioCtxRef.current = new AudioContext({ sampleRate: OUTPUT_SAMPLE_RATE });
+    nextStartTimeRef.current = outputAudioCtxRef.current.currentTime;
+
+    const source = inputCtx.createMediaStreamSource(stream);
+    const processor = inputCtx.createScriptProcessor(4096, 1, 1);
+    // Connect through a muted GainNode so Web Audio pumps frames without mic feedback (Cyberdad247/gemini-live)
+    const muteGain = inputCtx.createGain();
+    muteGain.gain.value = 0;
+
+    processor.onaudioprocess = (e) => {
+      const ws = wsRef.current;
+      if (!ws || ws.readyState !== WebSocket.OPEN) return;
+
+      const inputData = e.inputBuffer.getChannelData(0);
+      let sum = 0;
+      for (let i = 0; i < inputData.length; i++) {
+        sum += inputData[i] * inputData[i];
+      }
+      setAudioLevel(Math.min(1, Math.sqrt(sum / inputData.length) * 1.8));
+
+      const int16Buffer = float32ToInt16(inputData);
+      const base64Data = arrayBufferToBase64(int16Buffer);
+      ws.send(
+        JSON.stringify({
+          type: 'audio',
+          data: base64Data,
+          mimeType: 'audio/pcm;rate=16000',
+        })
+      );
+    };
+
+    source.connect(processor);
+    processor.connect(muteGain);
+    muteGain.connect(inputCtx.destination);
+
+    sourceRef.current = source;
+    processorRef.current = processor;
+    muteGainRef.current = muteGain;
+  }, []);
+
+  const commitSessionMemories = useCallback(() => {
+    const history = transcriptionRef.current;
+    const currentPersona = personaRef.current;
+    if (history && history.length >= 3) {
+      const transcriptText = history
+        .map((h) => `${h.role === 'user' ? 'User' : currentPersona.name}: ${h.text}`)
+        .join('\n');
+      ragService
+        .extractAndCommitSessionMemories(currentPersona, transcriptText)
+        .then((chunks) => {
+          if (chunks.length > 0) {
+            toast.success(
+              `Synthesized ${chunks.length} new insights into ${currentPersona.name}'s Cloud Brain.`
+            );
+          }
+        })
+        .catch(() => {});
+    }
+  }, []);
+
+  const disconnect = useCallback(() => {
+    manualDisconnectRef.current = true;
+    closeTranscriptSlot('user');
+    closeTranscriptSlot('model');
+
+    if (wsRef.current) {
+      try {
+        if (wsRef.current.readyState === WebSocket.OPEN) {
+          wsRef.current.send(JSON.stringify({ type: 'close' }));
+        }
+        wsRef.current.close();
+      } catch {
+        // ignore
+      }
+      wsRef.current = null;
+    }
+
+    if (fallbackRecorderRef.current && fallbackRecorderRef.current.state !== 'inactive') {
+      try {
+        fallbackRecorderRef.current.stop();
+      } catch {
+        // ignore
+      }
+    }
+    if (fallbackAudioElRef.current) {
+      fallbackAudioElRef.current.pause();
+      fallbackAudioElRef.current = null;
+    }
+
+    setIsFallbackRecording(false);
+    setIsConnected(false);
+    setIsConnecting(false);
+    stopAudio();
+  }, [closeTranscriptSlot, stopAudio]);
 
   const connect = useCallback(async () => {
     if (isConnecting || isConnected) return;
     setIsConnecting(true);
+    manualDisconnectRef.current = false;
+
+    const currentPersona = personaRef.current;
+    const currentMood = activeMoodRef.current;
 
     try {
-      const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY! });
-      
-      // Prepare sources for context
-      const urlSources = persona.sources?.filter(s => s.type === 'url').map(s => s.url) || [];
-      const fileSources = persona.sources?.filter(s => s.type === 'file') || [];
-      
-      let sourceContext = "";
-      if (fileSources.length > 0) {
-        sourceContext = "\n\n### ATTACHED DOCUMENTS (NotebookLM Context):\n" + 
-          fileSources.map(s => `[Source: ${s.name}]\n${s.content}`).join("\n\n---\n\n");
-      }
+      const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const wsUrl = `${wsProtocol}//${window.location.host}/ws/live`;
+      const ws = new WebSocket(wsUrl);
+      wsRef.current = ws;
 
-      const sessionPromise = ai.live.connect({
-        model: 'gemini-3.1-flash-live-preview',
-        config: {
-          responseModalities: [Modality.AUDIO],
-          speechConfig: {
-            voiceConfig: { prebuiltVoiceConfig: { voiceName: persona.voice } },
-          },
-          systemInstruction: persona.systemInstruction + 
-            "\n\nYour memory includes: " + persona.memory.join(". ") + 
-            sourceContext +
-            "\n\n[RAG & NOTEBOOKLM CLOUD BRAIN ACTIVE]: You have access to a live RAG (Retrieval-Augmented Generation) memory bank and NotebookLM Cloud Brain. Whenever asked about your past experiences, specific expertise, philosophy, or details from your notes, call 'query_persona_rag' to retrieve relevant memories and maintain total character consistency." +
-            (persona.notebookConfig?.enabled ? `\n\nCLOUD BRAIN (Notebook): You are linked to a Google Doc (ID: ${persona.notebookConfig.id}). You can use 'query_cloud_brain' to retrieve long-term context and 'write_to_cloud_brain' to save important insights, user preferences, or mission logs during this session.` : "") +
-            "\n\nPlease use the provided documents and URLs to ground your responses. If asked about specific details from the sources, refer to them accurately.",
-          inputAudioTranscription: {},
-          outputAudioTranscription: {},
-          tools: [
-            ...(urlSources.length > 0 ? [{ urlContext: { urls: urlSources } }] : []),
-            ...(persona.bridgeConfig?.enabled ? [{
-              functionDeclarations: [{
-                name: 'query_bridge',
-                description: 'Query the linked Rust bridge on the user\'s Tailscale network to perform actions or retrieve device data.',
-                parameters: {
-                  type: Type.OBJECT,
-                  properties: {
-                    path: { type: Type.STRING, description: 'The API path to query (e.g. /status, /sensors, /control)' },
-                    method: { type: Type.STRING, description: 'HTTP method (GET, POST, etc.)' },
-                    data: { type: Type.OBJECT, description: 'Payload for POST/PUT requests' }
-                  },
-                  required: ['path']
-                }
-              }]
-            }] : []),
-            {
-              functionDeclarations: [
-                {
-                  name: 'query_persona_rag',
-                  description: 'Search and retrieve persona-specific memories, character attributes, domain expertise, and NotebookLM Cloud Brain notes to maintain character consistency and recall specific facts.',
-                  parameters: {
-                    type: Type.OBJECT,
-                    properties: {
-                      query: { type: Type.STRING, description: 'The search query or concept to look up in the persona memory bank' },
-                      category: { type: Type.STRING, description: 'Optional category filter: all, memory, attribute, cloudbrain, or source' }
-                    },
-                    required: ['query']
-                  }
-                },
-                {
-                  name: 'list_tailscale_devices',
-                  description: 'List all devices in the user\'s Tailscale network (tailnet) to check their status and hostnames.',
-                  parameters: { type: Type.OBJECT, properties: {} }
-                },
-                {
-                  name: 'get_rustdesk_info',
-                  description: 'Get connection information for the linked RustDesk remote desktop agent.',
-                  parameters: { type: Type.OBJECT, properties: {} }
-                },
-                {
-                  name: 'execute_superpower_skill',
-                  description: 'Activate an advanced software engineering or verification skill from obra/superpowers (e.g. systematic-debugging, test-driven-development, multi-turn-planning, browser-devtools-inspector) to perform disciplined, multi-phase problem solving.',
-                  parameters: {
-                    type: Type.OBJECT,
-                    properties: {
-                      skillId: { type: Type.STRING, description: 'The skill ID: systematic-debugging, test-driven-development, multi-turn-planning, or browser-devtools-inspector' },
-                      problemStatement: { type: Type.STRING, description: 'The target technical problem or task to solve' }
-                    },
-                    required: ['skillId', 'problemStatement']
-                  }
-                },
-                {
-                  name: 'dispatch_subagent',
-                  description: 'Fork context into an ephemeral, isolated subagent to conduct independent code verification or research.',
-                  parameters: {
-                    type: Type.OBJECT,
-                    properties: {
-                      taskGoal: { type: Type.STRING, description: 'The isolated task or objective for the subagent' },
-                      subagentType: { type: Type.STRING, description: 'code-verifier, researcher, debugger, or security-auditor' }
-                    },
-                    required: ['taskGoal']
-                  }
-                },
-                {
-                  name: 'query_colibri_moe',
-                  description: 'Query the local JustVugg/colibri tiered MoE inference engine (GLM-5.2-MoE-744B with NVMe/RAM/VRAM weight streaming) on the local mesh.',
-                  parameters: {
-                    type: Type.OBJECT,
-                    properties: {
-                      prompt: { type: Type.STRING, description: 'The prompt or reasoning query for Colibri MoE' }
-                    },
-                    required: ['prompt']
-                  }
-                },
-                {
-                  name: 'compress_context_omniroute',
-                  description: 'Compress text or documents using diegosouzapw/OmniRoute RTK + Caveman compression to optimize tokens.',
-                  parameters: {
-                    type: Type.OBJECT,
-                    properties: {
-                      text: { type: Type.STRING, description: 'Text to compress' }
-                    },
-                    required: ['text']
-                  }
-                },
-                ...(persona.notebookConfig?.enabled ? [
-                  {
-                    name: 'query_cloud_brain',
-                    description: 'Read the contents of your linked Google Doc Cloud Brain to retrieve deep knowledge or past memories.',
-                    parameters: { type: Type.OBJECT, properties: {} }
-                  },
-                  {
-                    name: 'write_to_cloud_brain',
-                    description: 'Save a new thought, memory, or log entry to your persistent Cloud Brain (Google Doc).',
-                    parameters: {
-                      type: Type.OBJECT,
-                      properties: {
-                        content: { type: Type.STRING, description: 'The information to save to the notebook.' }
-                      },
-                      required: ['content']
-                    }
-                  }
-                ] : [])
-              ]
+      ws.onopen = () => {
+        ws.send(
+          JSON.stringify({
+            type: 'init',
+            voice: currentPersona.voice,
+            systemInstruction: buildPersonaSystemInstruction(currentPersona, currentMood),
+            tools: buildPersonaTools(currentPersona),
+            replayHistory: transcriptionRef.current.slice(-14).map((t) => ({
+              role: t.role,
+              text: t.text,
+            })),
+          })
+        );
+      };
+
+      ws.onmessage = async (event) => {
+        try {
+          const payload = JSON.parse(event.data);
+
+          if (payload.type === 'ready') {
+            try {
+              await startMicrophonePipeline();
+              setTransportMode(silentModeRef.current ? 'live-silent' : 'live-ws');
+              setIsConnected(true);
+              setIsConnecting(false);
+            } catch (micErr: any) {
+              console.error('Microphone access error:', micErr);
+              toast.error(micErr?.message || 'Microphone permission denied.');
+              disconnect();
             }
-          ],
-        },
-        callbacks: {
-          onopen: async () => {
-            setIsConnected(true);
+            return;
+          }
+
+          if (payload.type === 'reconfigured') {
+            return;
+          }
+
+          if (payload.type === 'error') {
+            console.error('[WS Live Error]', payload.message);
+            toast.warning(
+              `Live WebSocket interrupted (${payload.message}). Switched to Resilient Bidirectional Fallback.`,
+              { duration: 5000 }
+            );
+            setTransportMode('fallback-turn');
+            setIsConnected(false);
             setIsConnecting(false);
-            
-            // Setup Audio
-            audioContextRef.current = new AudioContext({ sampleRate: SAMPLE_RATE });
-            const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-            sourceRef.current = audioContextRef.current.createMediaStreamSource(stream);
-            processorRef.current = audioContextRef.current.createScriptProcessor(4096, 1, 1);
+            stopAudio();
+            return;
+          }
 
-            processorRef.current.onaudioprocess = (e) => {
-              const inputData = e.inputBuffer.getChannelData(0);
-              
-              // Calculate audio level for visualizer
-              let sum = 0;
-              for (let i = 0; i < inputData.length; i++) {
-                sum += inputData[i] * inputData[i];
+          if (payload.type === 'closed') {
+            setIsConnected(false);
+            setIsConnecting(false);
+            stopAudio();
+            closeTranscriptSlot('user');
+            closeTranscriptSlot('model');
+            commitSessionMemories();
+            if (!manualDisconnectRef.current) {
+              setTransportMode('fallback-turn');
+              toast.info(
+                'Live stream ended. Bidirectional Fallback Voice Console is ready to continue.'
+              );
+            }
+            return;
+          }
+
+          if (payload.type === 'live_message' && payload.message) {
+            const message = payload.message;
+            const sc = message.serverContent;
+
+            // 1. Model audio & non-thought text parts (consume model content before tool calls!)
+            if (sc?.modelTurn?.parts) {
+              for (const part of sc.modelTurn.parts) {
+                if (part?.thought) continue;
+                if (part?.inlineData?.data) {
+                  schedulePcmOutput(part.inlineData.data);
+                }
               }
-              setAudioLevel(Math.sqrt(sum / inputData.length));
-
-              const int16Buffer = float32ToInt16(inputData);
-              const base64Data = arrayBufferToBase64(int16Buffer);
-              
-              sessionRef.current?.sendRealtimeInput({
-                audio: { data: base64Data, mimeType: 'audio/pcm;rate=16000' }
-              });
-            };
-
-            sourceRef.current.connect(processorRef.current);
-            processorRef.current.connect(audioContextRef.current.destination);
-          },
-          onmessage: async (message: LiveServerMessage) => {
-            // Audio Output
-            const base64Audio = message.serverContent?.modelTurn?.parts?.[0]?.inlineData?.data;
-            if (base64Audio) {
-              const arrayBuffer = base64ToArrayBuffer(base64Audio);
-              const float32Data = int16ToFloat32(new Int16Array(arrayBuffer));
-              audioQueueRef.current.push(float32Data);
-              playNextInQueue();
             }
 
-            // Transcriptions
-            const userTranscription = message.serverContent?.inputTranscription?.text;
-            if (userTranscription) {
-              setTranscription(prev => [...prev, { role: 'user', text: userTranscription }]);
+            // 2. Independent input transcription (kept open across interruption until finished/turnComplete)
+            if (sc?.inputTranscription?.text) {
+              appendOrUpdateTranscript(
+                'user',
+                sc.inputTranscription.text,
+                silentModeRef.current ? 'live-silent' : 'live-ws'
+              );
+            }
+            if (sc?.inputTranscription?.finished) {
+              closeTranscriptSlot('user');
             }
 
-            const modelTranscription = message.serverContent?.outputTranscription?.text;
-            if (modelTranscription) {
-              setTranscription(prev => [...prev, { role: 'model', text: modelTranscription }]);
+            // 3. Output transcription (kept open through interruption tail chunks until turnComplete)
+            if (sc?.outputTranscription?.text) {
+              appendOrUpdateTranscript(
+                'model',
+                sc.outputTranscription.text,
+                silentModeRef.current ? 'live-silent' : 'live-ws'
+              );
             }
 
-            // Interruption
-            if (message.serverContent?.interrupted) {
-              audioQueueRef.current = [];
-              isPlayingRef.current = false;
+            // 4. Barge-in interruption: clear active audio output, keep transcript slots open until turnComplete
+            if (sc?.interrupted) {
+              clearScheduledOutput();
             }
 
-            // Handle session termination (GoAway signal)
-            if ((message.serverContent as any)?.goAway) {
-              console.log('Session duration limit reached. Closing connection gracefully.');
+            // 5. Turn boundary: finalize both open slots cleanly
+            if (sc?.turnComplete) {
+              closeTranscriptSlot('user');
+              closeTranscriptSlot('model');
+            }
+
+            // 6. GoAway graceful close
+            if (sc?.goAway || message.goAway) {
+              toast.info('Live session duration reached; switching to standby.');
               disconnect();
               return;
             }
 
-            // Tool Calls
-            const toolCall = message.toolCall;
-            if (toolCall) {
-              for (const call of toolCall.functionCalls) {
-                if (call.name === 'query_bridge') {
-                  try {
-                    const response = await fetch('/api/bridge/query', {
-                      method: 'POST',
-                      headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({
-                        ip: persona.bridgeConfig?.ip,
-                        port: persona.bridgeConfig?.port,
-                        protocol: persona.bridgeConfig?.protocol,
-                        ...call.args
-                      })
-                    });
-                    const result = await response.json();
-                    
-                    sessionRef.current?.sendToolResponse({
-                      functionResponses: [{
-                        name: 'query_bridge',
-                        response: { result },
-                        id: call.id
-                      }]
-                    });
-                  } catch (error) {
-                    sessionRef.current?.sendToolResponse({
-                      functionResponses: [{
-                        name: 'query_bridge',
-                        response: { error: 'Failed to reach bridge' },
-                        id: call.id
-                      }]
-                    });
-                  }
-                }
-
-                if (call.name === 'list_tailscale_devices') {
-                  try {
-                    const response = await fetch('/api/tailscale/devices');
-                    const data = await response.json();
-                    const devices = Array.isArray(data) ? data : (data?.devices || []);
-                    const isConfigured = data?.configured ?? (devices.length > 0);
-                    sessionRef.current?.sendToolResponse({
-                      functionResponses: [{
-                        name: 'list_tailscale_devices',
-                        response: { 
-                          configured: isConfigured,
-                          devices,
-                          message: isConfigured 
-                            ? `Found ${devices.length} Tailscale device(s) on tailnet.`
-                            : 'Tailscale bridge is currently unconfigured (optional).'
-                        },
-                        id: call.id
-                      }]
-                    });
-                  } catch (error) {
-                    sessionRef.current?.sendToolResponse({
-                      functionResponses: [{
-                        name: 'list_tailscale_devices',
-                        response: { 
-                          configured: false,
-                          devices: [],
-                          message: 'Tailscale service is temporarily unreachable.' 
-                        },
-                        id: call.id
-                      }]
-                    });
-                  }
-                }
-
-                if (call.name === 'get_rustdesk_info') {
-                  sessionRef.current?.sendToolResponse({
-                    functionResponses: [{
-                      name: 'get_rustdesk_info',
-                      response: { 
-                        enabled: persona.rustDeskConfig?.enabled || false,
-                        id: persona.rustDeskConfig?.id,
-                        server: persona.rustDeskConfig?.server,
-                        deepLink: `rustdesk://${persona.rustDeskConfig?.id}`
-                      },
-                      id: call.id
-                    }]
-                  });
-                }
-
-                if (call.name === 'query_persona_rag') {
-                  try {
-                    const queryText = (call.args as any)?.query || '';
-                    const categoryFilter = (call.args as any)?.category || 'all';
-                    const results = await ragService.searchPersonaRag(persona, queryText, {
-                      category: categoryFilter,
-                      topK: 4,
-                      emitTelemetry: true,
-                    });
-                    const groundingContext = ragService.buildGroundingContext(results);
-                    
-                    sessionRef.current?.sendToolResponse({
-                      functionResponses: [{
-                        name: 'query_persona_rag',
-                        response: {
-                          found: results.length > 0,
-                          retrievedContext: groundingContext,
-                          memoriesCount: results.length,
-                          topMatches: results.map(r => ({
-                            title: r.chunk.title,
-                            category: r.chunk.category,
-                            confidence: `${Math.round(r.similarity * 100)}%`,
-                            matchType: r.matchType,
-                            content: r.chunk.content.slice(0, 200),
-                          }))
-                        },
-                        id: call.id
-                      }]
-                    });
-
-                    if (results.length > 0) {
-                      toast.info(`🧠 ${persona.name} retrieved: "${results[0].chunk.title}" (${Math.round(results[0].similarity * 100)}% match)`, {
-                        duration: 3500,
-                      });
-                    }
-                  } catch (err: any) {
-                    console.error('Error executing query_persona_rag:', err);
-                    sessionRef.current?.sendToolResponse({
-                      functionResponses: [{
-                        name: 'query_persona_rag',
-                        response: { error: 'Failed to retrieve persona memory' },
-                        id: call.id
-                      }]
-                    });
-                  }
-                }
-
-                if (call.name === 'query_cloud_brain') {
-                  try {
-                    const response = await fetch(`/api/google/drive/file/${persona.notebookConfig?.id}`);
-                    const data = await response.json();
-                    sessionRef.current?.sendToolResponse({
-                      functionResponses: [{
-                        name: 'query_cloud_brain',
-                        response: { content: data.content },
-                        id: call.id
-                      }]
-                    });
-                  } catch (e) {
-                    sessionRef.current?.sendToolResponse({
-                      functionResponses: [{
-                        name: 'query_cloud_brain',
-                        response: { error: 'Failed to access Cloud Brain' },
-                        id: call.id
-                      }]
-                    });
-                  }
-                }
-
-                if (call.name === 'write_to_cloud_brain') {
-                  try {
-                    const contentToSave = (call.args as any)?.content || '';
-                    if (persona.notebookConfig?.id) {
-                      await fetch('/api/google/notebook/append', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({
-                          docId: persona.notebookConfig?.id,
-                          content: contentToSave
-                        })
-                      });
-                    }
-
-                    // Simultaneously index into persona RAG memory bank
-                    await ragService.addMemoryToCloudBrain(persona, {
-                      title: `Live Session Log (${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})`,
-                      content: contentToSave,
-                      category: 'cloudbrain',
-                      tags: ['live_session', 'cloudbrain'],
-                    });
-
-                    sessionRef.current?.sendToolResponse({
-                      functionResponses: [{
-                        name: 'write_to_cloud_brain',
-                        response: { status: 'Memory persisted to Cloud Brain & vector indexed' },
-                        id: call.id
-                      }]
-                    });
-                    toast.success(`🧠 ${persona.name} committed new memory to Cloud Brain.`);
-                  } catch (e) {
-                    sessionRef.current?.sendToolResponse({
-                      functionResponses: [{
-                        name: 'write_to_cloud_brain',
-                        response: { error: 'Failed to write to Cloud Brain' },
-                        id: call.id
-                      }]
-                    });
-                  }
-                }
-
-                if (call.name === 'execute_superpower_skill') {
-                  try {
-                    const { skillId, problemStatement } = call.args as any;
-                    toast.info(`⚡ ${persona.name} activating Superpower skill: "${skillId}"...`);
-                    const response = await fetch('/api/superpowers/execute', {
-                      method: 'POST',
-                      headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({
-                        skillId,
-                        problemStatement,
-                        personaName: persona.name,
-                        personaRole: persona.role,
-                      })
-                    });
-                    const result = await response.json();
-                    sessionRef.current?.sendToolResponse({
-                      functionResponses: [{
-                        name: 'execute_superpower_skill',
-                        response: {
-                          status: 'Skill executed with structured engineering proof',
-                          phases: result.phases,
-                          finalSynthesis: result.finalSynthesis,
-                          executionTimeMs: result.executionTimeMs
-                        },
-                        id: call.id
-                      }]
-                    });
-                    toast.success(`✅ Superpower "${result.skillName || skillId}" completed.`);
-                  } catch (err: any) {
-                    sessionRef.current?.sendToolResponse({
-                      functionResponses: [{
-                        name: 'execute_superpower_skill',
-                        response: { error: 'Failed to execute superpower skill' },
-                        id: call.id
-                      }]
-                    });
-                  }
-                }
-
-                if (call.name === 'dispatch_subagent') {
-                  try {
-                    const { taskGoal, subagentType } = call.args as any;
-                    toast.info(`🤖 Forking subagent: "${taskGoal.slice(0, 45)}..."`);
-                    const response = await fetch('/api/superpowers/subagent', {
-                      method: 'POST',
-                      headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({ taskGoal, subagentType })
-                    });
-                    const result = await response.json();
-                    sessionRef.current?.sendToolResponse({
-                      functionResponses: [{
-                        name: 'dispatch_subagent',
-                        response: {
-                          subagentId: result.id,
-                          name: result.name,
-                          result: result.result,
-                          status: result.status
-                        },
-                        id: call.id
-                      }]
-                    });
-                    toast.success(`🎯 Subagent verification merged into context.`);
-                  } catch (err: any) {
-                    sessionRef.current?.sendToolResponse({
-                      functionResponses: [{
-                        name: 'dispatch_subagent',
-                        response: { error: 'Failed to dispatch subagent' },
-                        id: call.id
-                      }]
-                    });
-                  }
-                }
-
-                if (call.name === 'query_colibri_moe') {
-                  try {
-                    const { prompt: moePrompt } = call.args as any;
-                    toast.info(`🦅 Querying Colibri MoE mesh engine...`);
-                    const response = await fetch('/api/colibri/infer', {
-                      method: 'POST',
-                      headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({ prompt: moePrompt })
-                    });
-                    const result = await response.json();
-                    sessionRef.current?.sendToolResponse({
-                      functionResponses: [{
-                        name: 'query_colibri_moe',
-                        response: {
-                          model: 'GLM-5.2-MoE-744B (Colibri Tiered)',
-                          reasoning: result.answer,
-                          activeExperts: result.expertsActivated,
-                          tokensPerSec: result.tokensPerSec,
-                          latencyMs: result.vramStreamLatencyMs
-                        },
-                        id: call.id
-                      }]
-                    });
-                    toast.success(`⚡ Colibri MoE stream complete (${result.tokensPerSec} tps).`);
-                  } catch (err: any) {
-                    sessionRef.current?.sendToolResponse({
-                      functionResponses: [{
-                        name: 'query_colibri_moe',
-                        response: { error: 'Failed to query Colibri MoE' },
-                        id: call.id
-                      }]
-                    });
-                  }
-                }
-
-                if (call.name === 'compress_context_omniroute') {
-                  try {
-                    const { text: rawText } = call.args as any;
-                    const response = await fetch('/api/omniroute/compress', {
-                      method: 'POST',
-                      headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({ text: rawText, method: 'rtk_caveman' })
-                    });
-                    const result = await response.json();
-                    sessionRef.current?.sendToolResponse({
-                      functionResponses: [{
-                        name: 'compress_context_omniroute',
-                        response: {
-                          compressedText: result.compressedText,
-                          tokenSavingsPct: `${result.reductionPercentage}%`,
-                          originalTokens: result.originalTokens,
-                          compressedTokens: result.compressedTokens
-                        },
-                        id: call.id
-                      }]
-                    });
-                    toast.info(`✂️ OmniRoute compressed context by ${result.reductionPercentage}%.`);
-                  } catch (err: any) {
-                    sessionRef.current?.sendToolResponse({
-                      functionResponses: [{
-                        name: 'compress_context_omniroute',
-                        response: { error: 'Failed to compress context' },
-                        id: call.id
-                      }]
-                    });
-                  }
-                }
-              }
+            // 7. Function / Tool Calls
+            if (message.toolCall?.functionCalls?.length) {
+              await handleToolCalls(message.toolCall.functionCalls);
             }
-          },
-          onclose: () => {
-            setIsConnected(false);
-            setIsConnecting(false);
-            stopAudio();
-
-            const history = transcriptionRef.current;
-            if (history && history.length >= 3) {
-              const transcriptText = history
-                .map(h => `${h.role === 'user' ? 'User' : persona.name}: ${h.text}`)
-                .join('\n');
-              ragService.extractAndCommitSessionMemories(persona, transcriptText).then(chunks => {
-                if (chunks.length > 0) {
-                  toast.success(`🧠 Synthesized & saved ${chunks.length} new insights to ${persona.name}'s memory bank.`);
-                }
-              }).catch(() => {});
-            }
-          },
-          onerror: (error) => {
-            console.error('Gemini Live Error:', error);
-            setIsConnected(false);
-            setIsConnecting(false);
-            stopAudio();
           }
+        } catch (err) {
+          console.error('Failed to process /ws/live payload:', err);
         }
-      });
+      };
 
-      sessionRef.current = await sessionPromise;
-    } catch (error) {
-      console.error('Failed to connect to Gemini Live:', error);
+      ws.onerror = () => {
+        if (!manualDisconnectRef.current) {
+          setTransportMode('fallback-turn');
+          setIsConnecting(false);
+          setIsConnected(false);
+          stopAudio();
+          toast.warning(
+            'WebSocket bridge unavailable. Switched to Bidirectional Fallback Voice mode.'
+          );
+        }
+      };
+
+      ws.onclose = () => {
+        if (!manualDisconnectRef.current && isConnecting) {
+          setTransportMode('fallback-turn');
+          setIsConnecting(false);
+        }
+      };
+    } catch (error: any) {
+      console.error('Failed to initialize /ws/live:', error);
       setIsConnecting(false);
+      setTransportMode('fallback-turn');
+      toast.warning('Switched to Bidirectional Fallback Voice mode.');
     }
-  }, [persona, stopAudio, playNextInQueue, isConnecting, isConnected]);
+  }, [
+    isConnecting,
+    isConnected,
+    startMicrophonePipeline,
+    disconnect,
+    stopAudio,
+    closeTranscriptSlot,
+    commitSessionMemories,
+    schedulePcmOutput,
+    appendOrUpdateTranscript,
+    clearScheduledOutput,
+    handleToolCalls,
+  ]);
 
-  const disconnect = useCallback(() => {
-    sessionRef.current?.close();
-    setIsConnected(false);
-    stopAudio();
-  }, [stopAudio]);
+  const updateConfig = useCallback(
+    (newPersona: Persona) => {
+      personaRef.current = newPersona;
+      const targetMood = newPersona.mood || newPersona.attributes?.mood || activeMoodRef.current;
+      setActiveMood(targetMood);
+
+      if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN || !isConnected) return;
+
+      closeTranscriptSlot('user');
+      closeTranscriptSlot('model');
+      clearScheduledOutput();
+
+      wsRef.current.send(
+        JSON.stringify({
+          type: 'update_config',
+          voice: newPersona.voice,
+          systemInstruction: buildPersonaSystemInstruction(newPersona, targetMood),
+          tools: buildPersonaTools(newPersona),
+          replayHistory: transcriptionRef.current.slice(-14).map((t) => ({
+            role: t.role,
+            text: t.text,
+          })),
+        })
+      );
+
+      toast.success(`Switched live voice to ${newPersona.name} (${newPersona.voice})`);
+    },
+    [isConnected, closeTranscriptSlot, clearScheduledOutput]
+  );
+
+  const updateMood = useCallback(
+    (newMood: MoodDescriptor) => {
+      setActiveMood(newMood);
+      activeMoodRef.current = newMood;
+
+      if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN || !isConnected) {
+        toast.info(`Active mood set to "${newMood.label}"`);
+        return;
+      }
+
+      const currentPersona = personaRef.current;
+      wsRef.current.send(
+        JSON.stringify({
+          type: 'update_config',
+          voice: currentPersona.voice,
+          systemInstruction: buildPersonaSystemInstruction(currentPersona, newMood),
+          tools: buildPersonaTools(currentPersona),
+          replayHistory: transcriptionRef.current.slice(-14).map((t) => ({
+            role: t.role,
+            text: t.text,
+          })),
+        })
+      );
+
+      toast.success(`Prosody Adjusted: ${newMood.label}`, {
+        description: `Pitch: ${newMood.prosody.pitch} · Tempo: ${newMood.prosody.tempo} · Cadence: ${newMood.prosody.cadence}`,
+      });
+    },
+    [isConnected]
+  );
+
+  // Bidirectional Fallback & Direct Text Turn (works in both Live WS barge-in and Fallback Turn Mode)
+  const executeFallbackTurn = useCallback(
+    async (payload: { audioBase64?: string; mimeType?: string; text?: string; enableCodeExecution?: boolean }) => {
+      const currentPersona = personaRef.current;
+      const currentMood = activeMoodRef.current;
+      setIsFallbackProcessing(true);
+      try {
+        const res = await fetch('/api/ai/voice-fallback/turn', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            ...payload,
+            personaName: currentPersona.name,
+            role: currentPersona.role,
+            voice: currentPersona.voice,
+            systemInstruction: buildPersonaSystemInstruction(currentPersona, currentMood),
+            moodDirective: buildMoodProsodyDirective(currentMood),
+            history: transcriptionRef.current.slice(-12).map((t) => ({
+              role: t.role,
+              text: t.text,
+            })),
+            silentMode: silentModeRef.current,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data?.error || 'Fallback voice turn failed.');
+        }
+
+        const nowId = Date.now();
+        setTranscription((prev) => [
+          ...prev,
+          {
+            id: `fb-user-${nowId}`,
+            role: 'user',
+            text: data.userText,
+            transport: 'fallback-turn',
+            finalized: true,
+          },
+          {
+            id: `fb-model-${nowId}`,
+            role: 'model',
+            text: data.replyText,
+            transport: 'fallback-turn',
+            finalized: true,
+          },
+        ]);
+
+        if (Array.isArray(data.executionItems) && data.executionItems.length > 0) {
+          setExecutionArtifacts((prev) => [
+            {
+              id: `py-fb-${nowId}`,
+              task: data.userText,
+              items: data.executionItems,
+              createdAt: new Date().toISOString(),
+            },
+            ...prev.slice(0, 11),
+          ]);
+        }
+
+        if (data.audioBase64 && !silentModeRef.current) {
+          if (fallbackAudioElRef.current) {
+            fallbackAudioElRef.current.pause();
+          }
+          const url = createPlayableAudioUrl(data.audioBase64, data.mimeType || 'audio/wav');
+          const audio = new Audio(url);
+          fallbackAudioElRef.current = audio;
+          audio.onplay = () => setAudioLevel(0.62);
+          audio.onended = () => {
+            setAudioLevel(0);
+            URL.revokeObjectURL(url);
+          };
+          audio.onerror = () => {
+            setAudioLevel(0);
+            URL.revokeObjectURL(url);
+          };
+          await audio.play().catch(() => {});
+        }
+      } catch (err: any) {
+        toast.error(err?.message || 'Bidirectional fallback turn failed.');
+      } finally {
+        setIsFallbackProcessing(false);
+      }
+    },
+    []
+  );
+
+  const sendTextTurn = useCallback(
+    async (text: string, enableCodeExecution = false) => {
+      const clean = text.trim();
+      if (!clean) return;
+
+      // If Live WebSocket is active, barge-in cleanly via sendClientContent (Cyberdad247/gemini-live)
+      if (isConnected && wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+        closeTranscriptSlot('user');
+        clearScheduledOutput();
+        setTranscription((prev) => [
+          ...prev,
+          {
+            id: `user-txt-${Date.now()}`,
+            role: 'user',
+            text: clean,
+            transport: silentModeRef.current ? 'live-silent' : 'live-ws',
+            finalized: true,
+          },
+        ]);
+        wsRef.current.send(
+          JSON.stringify({
+            type: 'client_content',
+            turns: [{ role: 'user', parts: [{ text: clean }] }],
+            turnComplete: true,
+          })
+        );
+        return;
+      }
+
+      // Otherwise route through resilient Bidirectional Fallback Turn
+      await executeFallbackTurn({ text: clean, enableCodeExecution });
+    },
+    [isConnected, closeTranscriptSlot, clearScheduledOutput, executeFallbackTurn]
+  );
+
+  const startFallbackVoiceCapture = useCallback(async () => {
+    if (isFallbackRecording || isFallbackProcessing) return;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+        ? 'audio/webm;codecs=opus'
+        : 'audio/webm';
+      const recorder = new MediaRecorder(stream, { mimeType });
+      fallbackChunksRef.current = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data.size > 0) fallbackChunksRef.current.push(ev.data);
+      };
+      recorder.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        setIsFallbackRecording(false);
+        setAudioLevel(0);
+        const blob = new Blob(fallbackChunksRef.current, { type: mimeType });
+        if (blob.size < 200) return;
+        const buffer = await blob.arrayBuffer();
+        const base64 = arrayBufferToBase64(buffer);
+        await executeFallbackTurn({ audioBase64: base64, mimeType });
+      };
+      fallbackRecorderRef.current = recorder;
+      recorder.start();
+      setIsFallbackRecording(true);
+      setAudioLevel(0.45);
+    } catch (err: any) {
+      toast.error(err?.message || 'Microphone access denied.');
+    }
+  }, [isFallbackRecording, isFallbackProcessing, executeFallbackTurn]);
+
+  const stopFallbackVoiceCapture = useCallback(() => {
+    if (fallbackRecorderRef.current && fallbackRecorderRef.current.state !== 'inactive') {
+      fallbackRecorderRef.current.stop();
+    }
+  }, []);
+
+  const toggleSilentOutputMode = useCallback((next?: boolean) => {
+    setSilentOutputMode((prev) => {
+      const resolved = typeof next === 'boolean' ? next : !prev;
+      silentModeRef.current = resolved;
+      if (resolved) {
+        clearScheduledOutput();
+        if (fallbackAudioElRef.current) fallbackAudioElRef.current.pause();
+      }
+      setTransportMode((cur) =>
+        cur === 'fallback-turn' ? 'fallback-turn' : resolved ? 'live-silent' : 'live-ws'
+      );
+      return resolved;
+    });
+  }, [clearScheduledOutput]);
 
   useEffect(() => {
     return () => {
@@ -783,7 +1236,21 @@ export function useGeminiLive(persona: Persona) {
     connect,
     disconnect,
     updateConfig,
+    activeMood,
+    setMood: setActiveMood,
+    updateMood,
     transcription,
-    audioLevel
+    audioLevel,
+    // Bidirectional Fallback & Cyberdad247/gemini-live capabilities
+    transportMode,
+    setTransportMode,
+    silentOutputMode,
+    toggleSilentOutputMode,
+    isFallbackRecording,
+    isFallbackProcessing,
+    startFallbackVoiceCapture,
+    stopFallbackVoiceCapture,
+    sendTextTurn,
+    executionArtifacts,
   };
 }

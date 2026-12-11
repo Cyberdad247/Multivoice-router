@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title><!--SSR_TITLE-->Camelot-OS · Invisioned Agentic Systems</title>
+    <!-- BP-C: Vendored local HTMX runtime (zero external CDN egress for Profile C air-gap) -->
+    <script src="/static/vendor/htmx.min.js" defer></script>
+    <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body class="layout">
+    <aside class="sidebar">
+        <div class="branding">
+            <div class="brand-eyebrow">Invisioned · Agentic Systems</div>
+            <h2>Camelot-OS</h2>
+            <div style="display: flex; gap: 0.4rem; align-items: center; margin-top: 0.25rem;">
+                <span id="cap-indicator" class="cap-badge cap-local-only">Offline-Ready</span>
+                <span class="badge">v3.5.0</span>
+            </div>
+        </div>
+
+        <!-- Unified CloudBrain & Canonical Search Interface -->
+        <div class="search-container">
+            <div class="search-scope-bar">
+                <label class="scope-pill"><input type="radio" name="scope" value="all" checked hx-post="/api/cloudbrain/search" hx-include="#search-query, [name='scope']:checked" hx-target="#search-results"> All</label>
+                <label class="scope-pill"><input type="radio" name="scope" value="canonical" hx-post="/api/cloudbrain/search" hx-include="#search-query, [name='scope']:checked" hx-target="#search-results"> Docs</label>
+                <label class="scope-pill"><input type="radio" name="scope" value="cloudbrain" hx-post="/api/cloudbrain/search" hx-include="#search-query, [name='scope']:checked" hx-target="#search-results"> Brain</label>
+            </div>
+            <input type="search"
+                   id="search-query"
+                   name="q"
+                   placeholder="Search Docs & CloudBrain..."
+                   hx-post="/api/cloudbrain/search"
+                   hx-include="[name='scope']:checked"
+                   hx-trigger="keyup changed delay:400ms"
+                   hx-target="#search-results">
+            <ul id="search-results" aria-live="polite"></ul>
+        </div>
+
+        <nav class="doc-links">
+            <h3>Infrastructure</h3>
+            <ul>
+                <li>
+                    <a href="/docs/brand-integration"
+                       hx-get="/docs/brand-integration"
+                       hx-target="#content"
+                       hx-push-url="true">Brand Architecture</a>
+                </li>
+                <li>
+                    <a href="/docs/getting-started"
+                       hx-get="/docs/getting-started"
+                       hx-target="#content"
+                       hx-push-url="true">Getting Started</a>
+                </li>
+                <li>
+                    <a href="/docs/architecture"
+                       hx-get="/docs/architecture"
+                       hx-target="#content"
+                       hx-push-url="true">DAG Architecture</a>
+                </li>
+                <li>
+                    <a href="/docs/wave-0"
+                       hx-get="/docs/wave-0"
+                       hx-target="#content"
+                       hx-push-url="true">Wave 0 Interfaces</a>
+                </li>
+            </ul>
+        </nav>
+    </aside>
+
+    <main id="content" class="content-area" aria-live="polite">
+        <!--SSR_CONTENT-->
+    </main>
+
+    <!-- WebMCP & Status Surface -->
+    <div id="mcp-hud" class="mcp-hud-container" aria-live="polite">
+        <div class="mcp-header">
+            <span>WebMCP Command Surface</span>
+            <span class="pulse-indicator"></span>
+        </div>
+        <div id="mcp-stream" class="mcp-stream">
+            <p>Canonical documents ready. Runic commands and JSON-RPC 2.0 WebMCP tools active.</p>
+        </div>
+        <input type="text"
+               class="mcp-input"
+               placeholder="Enter command (e.g., //STATUS)..."
+               name="cmd"
+               hx-post="/api/mcp"
+               hx-target="#mcp-stream"
+               hx-swap="innerHTML">
+    </div>
+
+    <script>
+        document.addEventListener("DOMContentLoaded", async () => {
+            const stream = document.getElementById("mcp-stream");
+            const indicator = document.getElementById("cap-indicator");
+            function logSafe(msg, color) {
+                if (!stream) return;
+                const p = document.createElement("p");
+                p.textContent = msg;
+                if (color) p.style.color = color;
+                stream.appendChild(p);
+                stream.scrollTop = stream.scrollHeight;
+            }
+
+            try {
+                const res = await fetch("/.well-known/mcp.json");
+                if (res.ok) {
+                    const manifest = await res.json();
+                    const count = manifest?.capabilities?.tools?.length || 0;
+                    logSafe("[WebMCP] Registered " + count + " typed JSON-RPC tools.", "#6EC07A");
+                }
+            } catch {
+                logSafe("[WebMCP] Manifest check skipped.", "#E6B84D");
+            }
+
+            try {
+                const stRes = await fetch("/api/cloudbrain/status");
+                if (stRes.ok) {
+                    const st = await stRes.json();
+                    if (indicator) {
+                        if (st.degraded) {
+                            indicator.textContent = "Local Index Only";
+                            indicator.className = "cap-badge cap-local-only";
+                        } else {
+                            indicator.textContent = "Local + CloudBrain";
+                            indicator.className = "cap-badge cap-local-cloud";
+                        }
+                    }
+                }
+            } catch {
+                // Keep offline-ready default
+            }
+        });
+    </script>
+</body>
+</html>

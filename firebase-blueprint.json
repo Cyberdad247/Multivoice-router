@@ -19,6 +19,16 @@
             "personality": { "type": "string" }
           }
         },
+        "mood": {
+          "type": "object",
+          "properties": {
+            "id": { "type": "string" },
+            "label": { "type": "string" },
+            "tone": { "type": "string" },
+            "prosody": { "type": "object" },
+            "prosodyDirective": { "type": "string" }
+          }
+        },
         "memory": { "type": "array", "items": { "type": "string" } },
         "traits": { "type": "array", "items": { "type": "string" } },
         "sources": {
@@ -150,6 +160,202 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "personaId", "taskPrompt", "status", "ownerId"]
+    },
+    "VpsNode": {
+      "title": "Camelot VPS Node Profile",
+      "description": "Non-secret connection profile for a user-managed Hermes Agent / Camelot-VPS host.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "hostname": { "type": "string", "maxLength": 128 },
+        "publicHost": { "type": "string", "maxLength": 256 },
+        "tailscaleHost": { "type": "string", "maxLength": 256 },
+        "protocol": { "type": "string", "enum": ["http", "https"] },
+        "hermesPort": { "type": "integer" },
+        "gatewayPort": { "type": "integer" },
+        "bifrostPort": { "type": "integer" },
+        "vncPort": { "type": "integer" },
+        "ollamaPort": { "type": "integer" },
+        "qdrantPort": { "type": "integer" },
+        "networkRoute": { "type": "string", "enum": ["public", "tailscale"] },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "hostname", "protocol", "networkRoute", "ownerId"]
+    },
+    "CrusadeMission": {
+      "title": "Project Crusade Mission",
+      "description": "Operational campaign card tracking objectives, milestones, assigned Knights, and swarm provenance receipts.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "codename": { "type": "string", "maxLength": 80 },
+        "objective": { "type": "string", "maxLength": 1200 },
+        "stage": { "type": "string", "enum": ["staging", "active", "review", "completed"] },
+        "priority": { "type": "string", "enum": ["critical", "high", "standard"] },
+        "assignedKnightIds": { "type": "array" },
+        "milestones": { "type": "array" },
+        "targetRoute": { "type": "string", "enum": ["hermes-vps", "citadel-swarm"] },
+        "lastReceiptHash": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "stage", "priority", "targetRoute", "ownerId"]
+    },
+    "IntelMapPin": {
+      "title": "Global Intel Map Pin",
+      "description": "User-pinned geospatial anchor or grounding marker on the Global Intel Map.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "category": { "type": "string", "enum": ["vps", "intel", "grounding", "beacon"] },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "summary": { "type": "string", "maxLength": 2000 },
+        "host": { "type": "string", "maxLength": 256 },
+        "sourceLinks": { "type": "array" },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "category", "lat", "lng", "ownerId"]
+    },
+    "TacticalIntelEntity": {
+      "title": "Tactical Field Intelligence Entity",
+      "description": "Real-time tracked Camelot-VPS node or deployed Knight field agent visualized on the Google Maps Tactical Overlay.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "kind": { "type": "string", "enum": ["vps-node", "field-agent"] },
+        "callsign": { "type": "string", "minLength": 1, "maxLength": 48 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "status": { "type": "string", "enum": ["active", "deployed", "alert", "standby"] },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "region": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "host": { "type": "string", "maxLength": 256 },
+        "latencyMs": { "type": "number" },
+        "coverageRadiusKm": { "type": "number" },
+        "assignedPersonaId": { "type": "string", "maxLength": 100 },
+        "runtimeClass": { "type": "string", "maxLength": 40 },
+        "lastReport": { "type": "string", "maxLength": 500 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "kind", "callsign", "title", "status", "lat", "lng", "region", "lastReport", "ownerId"]
+    },
+    "AiMediaAsset": {
+      "title": "AI Media Asset",
+      "description": "Archived Media Foundry image, video brief, or Lyria 3 music composition metadata.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "kind": { "type": "string", "enum": ["image", "video", "music"] },
+        "prompt": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "model": { "type": "string", "maxLength": 100 },
+        "aspectRatio": { "type": "string", "maxLength": 20 },
+        "resolution": { "type": "string", "maxLength": 20 },
+        "duration": { "type": "string", "maxLength": 20 },
+        "lyrics": { "type": "string", "maxLength": 1000 },
+        "dataUrl": { "type": "string" },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "kind", "prompt", "model", "ownerId"]
+    },
+    "AudioTranscript": {
+      "title": "Voice & Audio Lab Transcript",
+      "description": "Archived audio recording or Live Voice conversation transcript.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "sourceType": { "type": "string", "enum": ["mic", "upload", "live"] },
+        "personaName": { "type": "string", "maxLength": 120 },
+        "transcript": { "type": "string", "minLength": 1, "maxLength": 20000 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "sourceType", "transcript", "ownerId"]
+    },
+    "GameScore": {
+      "title": "Crusade Tactics Score Entry",
+      "description": "Recorded score, wave reached, outcome, and Knight commander metadata for Crusade Tactics.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "playerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "knightName": { "type": "string", "maxLength": 80 },
+        "score": { "type": "integer" },
+        "wavesCleared": { "type": "integer" },
+        "turnsTaken": { "type": "integer" },
+        "outcome": { "type": "string", "enum": ["victory", "defeat"] },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "playerName", "score", "wavesCleared", "outcome", "ownerId"]
+    },
+    "VpsTelemetryRecord": {
+      "title": "VPS Telemetry History Snapshot",
+      "description": "Immutable historical Hermes VPS health telemetry reading persisted for sparkline trend analysis in Crusade Command.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "nodeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "endpoint": { "type": "string", "maxLength": 256 },
+        "source": { "type": "string", "enum": ["hermes-vps", "local-host"] },
+        "status": { "type": "string", "enum": ["online", "degraded", "offline", "local-fallback"] },
+        "latencyMs": { "type": "number" },
+        "cpuLoadPct": { "type": "number" },
+        "loadAvg1m": { "type": "number" },
+        "memoryPct": { "type": "number" },
+        "memoryUsedGb": { "type": "number" },
+        "memoryTotalGb": { "type": "number" },
+        "uptimeSec": { "type": "number" },
+        "modelsCount": { "type": "integer" },
+        "activeAgents": { "type": "integer" },
+        "queueDepth": { "type": "integer" },
+        "httpStatus": { "type": "integer" },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "recordedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "nodeId",
+        "endpoint",
+        "source",
+        "status",
+        "latencyMs",
+        "cpuLoadPct",
+        "memoryPct",
+        "ownerId",
+        "recordedAt"
+      ]
+    },
+    "SshMacro": {
+      "title": "SSH Command Macro",
+      "description": "User-saved multi-line bash command macro triggered from the Hermes SSH Terminal drawer.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 240 },
+        "commands": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "category": { "type": "string", "enum": ["docker", "system", "hermes", "network", "custom"] },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "name",
+        "description",
+        "commands",
+        "category",
+        "ownerId",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -172,6 +378,42 @@
     "/artemis_test_runs/{runId}": {
       "schema": "ArtemisTestRun",
       "description": "Google Artemis autonomous device automation and benchmark test runs."
+    },
+    "/vps_nodes/{nodeId}": {
+      "schema": "VpsNode",
+      "description": "Non-secret Camelot-VPS and Hermes Agent host profiles scoped per owner."
+    },
+    "/crusade_missions/{missionId}": {
+      "schema": "CrusadeMission",
+      "description": "Project Crusade campaign missions, milestones, and provenance receipts scoped per owner."
+    },
+    "/intel_map_pins/{pinId}": {
+      "schema": "IntelMapPin",
+      "description": "User-pinned geospatial intelligence markers scoped per owner."
+    },
+    "/tactical_intel_entities/{entityId}": {
+      "schema": "TacticalIntelEntity",
+      "description": "Real-time active Camelot-VPS nodes and deployed field agents rendered in the Tactical Overlay scoped per owner."
+    },
+    "/ai_media_assets/{assetId}": {
+      "schema": "AiMediaAsset",
+      "description": "Archived Media Foundry images, video briefs, and Lyria music metadata scoped per owner."
+    },
+    "/audio_transcripts/{docId}": {
+      "schema": "AudioTranscript",
+      "description": "Saved Voice & Audio Lab field and live session transcripts scoped per owner."
+    },
+    "/game_scores/{scoreId}": {
+      "schema": "GameScore",
+      "description": "Crusade Tactics tactical leaderboard scores scoped per owner."
+    },
+    "/vps_telemetry_history/{recordId}": {
+      "schema": "VpsTelemetryRecord",
+      "description": "Historical Hermes VPS health telemetry snapshots persisted per owner for Crusade sparkline history."
+    },
+    "/ssh_macros/{macroId}": {
+      "schema": "SshMacro",
+      "description": "User-created bash command macros for the Hermes SSH terminal drawer scoped per owner."
     }
   }
 }

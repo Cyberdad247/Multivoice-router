@@ -28,10 +28,15 @@ import {
   LayoutGrid,
   Info,
   RotateCcw,
-  Sparkle
+  Sparkle,
+  Server,
+  Flag
 } from 'lucide-react';
 import { OrbitalFloorCanvas } from './OrbitalFloorCanvas';
 import { AutonomousRouterBar } from './AutonomousRouterBar';
+import { MoodDescriptor } from '../types/persona';
+import { EcosystemTab } from '../types/ecosystem';
+import { MoodSelector } from './MoodSelector';
 
 export interface CamelotCarouselProps {
   personas: Persona[];
@@ -40,6 +45,7 @@ export interface CamelotCarouselProps {
   isConnected: boolean;
   isConnecting: boolean;
   onConnect?: () => void;
+  onMoodChange?: (newMood: MoodDescriptor, personaId?: string) => void;
   // Optional system modal / drawer toggles
   showLiveChat?: boolean;
   onToggleLiveChat?: () => void;
@@ -52,6 +58,7 @@ export interface CamelotCarouselProps {
   onOpenArtemis?: () => void;
   onOpenBlastDag?: () => void;
   onOpenTriage?: () => void;
+  onOpenEcosystem?: (tab?: EcosystemTab) => void;
   onCloseAllModals?: () => void;
   userFriendlyMode?: boolean;
   onToggleUserFriendlyMode?: (friendly: boolean) => void;
@@ -67,6 +74,7 @@ export function CamelotCarousel({
   isConnected,
   isConnecting,
   onConnect,
+  onMoodChange,
   showLiveChat = false,
   onToggleLiveChat,
   showBlastHud = false,
@@ -78,6 +86,7 @@ export function CamelotCarousel({
   onOpenArtemis,
   onOpenBlastDag,
   onOpenTriage,
+  onOpenEcosystem,
   onCloseAllModals,
   userFriendlyMode = true,
   onToggleUserFriendlyMode,
@@ -451,12 +460,15 @@ export function CamelotCarousel({
       } else if (e.key === 'e' || e.key === 'E') {
         e.preventDefault();
         onOpenTriage?.();
+      } else if (e.key === 'h' || e.key === 'H') {
+        e.preventDefault();
+        onOpenEcosystem?.('crusade');
       }
     };
 
     window.addEventListener('keydown', handleGlobalKeyDown);
     return () => window.removeEventListener('keydown', handleGlobalKeyDown);
-  }, [totalCount, selectKnight, handleAwaken, onConnect, onToggleBlastHud, onOpenTelephony, onOpenLicense, onOpenArtemis, onOpenDiagnostics, onOpenTriage]);
+  }, [totalCount, selectKnight, handleAwaken, onConnect, onToggleBlastHud, onOpenTelephony, onOpenLicense, onOpenArtemis, onOpenDiagnostics, onOpenTriage, onOpenEcosystem]);
 
   // Pointer drag & mouse tilt handlers
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -649,6 +661,41 @@ export function CamelotCarousel({
                     <span>Manual Subsystems</span>
                     <span className="text-zinc-600">Hotkeys</span>
                   </div>
+                  {onOpenEcosystem && (
+                    <>
+                      <button
+                        type="button"
+                        className="w-full text-left px-2.5 py-1.5 rounded hover:bg-zinc-800 text-[#efdaab] flex items-center justify-between transition-colors"
+                        onClick={() => onOpenEcosystem('crusade')}
+                      >
+                        <span className="flex items-center gap-2">
+                          <Flag className="w-3.5 h-3.5" />
+                          <span>Camelot Hub & Crusade</span>
+                        </span>
+                        <kbd className="text-[10px] text-zinc-400 bg-zinc-900 border border-zinc-800 px-1.5 rounded">H</kbd>
+                      </button>
+                      <button
+                        type="button"
+                        className="w-full text-left px-2.5 py-1.5 rounded hover:bg-zinc-800 text-[#dfc486] flex items-center justify-between transition-colors"
+                        onClick={() => onOpenEcosystem('ag-ui-knight')}
+                      >
+                        <span className="flex items-center gap-2">
+                          <Bot className="w-3.5 h-3.5" />
+                          <span>AG-UI Knight Protocol</span>
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        className="w-full text-left px-2.5 py-1.5 rounded hover:bg-zinc-800 text-[#dfc486] flex items-center justify-between transition-colors"
+                        onClick={() => onOpenEcosystem('hermes')}
+                      >
+                        <span className="flex items-center gap-2">
+                          <Server className="w-3.5 h-3.5" />
+                          <span>Hermes VPS Interface</span>
+                        </span>
+                      </button>
+                    </>
+                  )}
                   {onOpenTelephony && (
                     <button
                       type="button"
@@ -745,6 +792,28 @@ export function CamelotCarousel({
           ) : (
             // Pro Mode: Show all buttons across header
             <>
+              {onOpenEcosystem && (
+                <>
+                  <button
+                    type="button"
+                    className="text-button text-xs hidden md:inline-flex text-[#efdaab] hover:text-white"
+                    onClick={() => onOpenEcosystem('crusade')}
+                    title="Open Unified Camelot Hub, Project Crusade & Hermes VPS [Hotkey: H]"
+                  >
+                    <Server className="w-3.5 h-3.5" />
+                    <span>Camelot Hub [H]</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="text-button text-xs hidden lg:inline-flex text-[#d0b27a] hover:text-[#efdaab]"
+                    onClick={() => onOpenEcosystem('ag-ui-knight')}
+                    title="Open Bi-Directional AG-UI 1.0 Avatar Knight Protocol Console"
+                  >
+                    <Bot className="w-3.5 h-3.5" />
+                    <span>AG-UI Knight</span>
+                  </button>
+                </>
+              )}
               {onOpenVoiceStudio && (
                 <button
                   type="button"
@@ -825,6 +894,16 @@ export function CamelotCarousel({
             </>
           )}
 
+          {/* Active Knight Dynamic Mood & Prosody Pill */}
+          <MoodSelector
+            persona={activeKnight}
+            currentMood={activeKnight.mood || activeKnight.attributes?.mood}
+            onMoodChange={(m) => onMoodChange?.(m, activeKnight.id)}
+            isLiveSession={isConnected}
+            variant="pill"
+            className="hidden sm:inline-flex"
+          />
+
           {/* Private Sanctuary Badge */}
           <span className="private-badge" title="Sovereign bare-metal environment with zero external telemetry">
             <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -846,6 +925,7 @@ export function CamelotCarousel({
         onOpenArtemis={onOpenArtemis || (() => {})}
         onOpenBlastDag={onOpenBlastDag || onToggleBlastHud || (() => {})}
         onOpenVoiceStudio={onOpenVoiceStudio || (() => {})}
+        onOpenEcosystem={onOpenEcosystem}
         onCloseAllModals={onCloseAllModals}
         userFriendlyMode={userFriendlyMode}
         onToggleUserFriendlyMode={onToggleUserFriendlyMode || (() => {})}
@@ -1365,6 +1445,17 @@ export function CamelotCarousel({
                 <span className="font-bold text-[#dfc486] truncate max-w-[160px]">
                   {activeKnight.synthesisEngine || 'Gemini-Live-2.0-Flash'}
                 </span>
+              </div>
+
+              {/* Dynamic Mood & Prosody Selector */}
+              <div className="my-2">
+                <MoodSelector
+                  persona={activeKnight}
+                  currentMood={activeKnight.mood || activeKnight.attributes?.mood}
+                  onMoodChange={(m) => onMoodChange?.(m, activeKnight.id)}
+                  isLiveSession={isConnected}
+                  variant="card"
+                />
               </div>
 
               {/* Voice Engine Mode Switcher */}

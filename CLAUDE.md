@@ -33,7 +33,8 @@ npm run dev              # tsx server.ts — Express + Vite middleware on :3000
 npm run build            # vite build → dist/
 npm run preview          # serve the built dist/
 npm run typecheck        # tsc --noEmit  (alias: npm run lint — same command)
-npm test                 # tsx src/tests/smoke.test.ts — assertion script, not a test runner
+npm test                 # vitest run — unit suites under src/**/__tests__ (109 tests)
+npm run test:smoke       # tsx src/tests/smoke.test.ts — assertion script, not a test runner
 npm run clean            # rm -rf dist
 
 npm run camelot:run -- "//PLAN build a safe patch"   # drive the full runtime once
@@ -51,9 +52,11 @@ cd services/heimdall-gatekeeper && cargo test    # 24 tests
 cd services/bifrost-broker && go vet ./... && go test ./...
 ```
 
-There is no test framework, no ESLint, and no Prettier. `npm run lint` is just `tsc --noEmit`.
-`npm test` is a `node:assert/strict` script that throws on the first failure; add new cases by
+There is no ESLint and no Prettier. `npm run lint` is just `tsc --noEmit`.
+Unit suites run under Vitest (`npm test`). `npm run test:smoke` is a separate
+`node:assert/strict` script that throws on the first failure; add new cases by
 appending assertions to `src/tests/smoke.test.ts` and keep the final `console.log` success line.
+That file is excluded from Vitest in `vite.config.ts` because it declares no test suite.
 
 CI (`.github/workflows/camelot-ci.yml`) runs typecheck, test, and build on Node 20 for pushes
 and PRs against `main`. Note `npm ci` there has `continue-on-error: true`, so a dependency

@@ -4,6 +4,8 @@ export type RouterTarget =
   | 'artemis_test' 
   | 'blast_dag' 
   | 'voice_studio' 
+  | 'hermes_vps'
+  | 'camelot_ecosystem'
   | 'persona_switch' 
   | 'none';
 
@@ -71,6 +73,20 @@ export const SMART_INTENT_PRESETS: IntentPreset[] = [
     icon: '🛡️',
     prompt: 'Execute B.L.A.S.T. DAG pipeline and verify Z3 SMT invariants.',
     category: 'Security'
+  },
+  {
+    id: 'crusade-board',
+    label: 'Project Crusade',
+    icon: '⚔️',
+    prompt: 'Open Project Crusade campaign board and launch tactical Knight swarm.',
+    category: 'Crusade'
+  },
+  {
+    id: 'hermes-vps',
+    label: 'Hermes VPS Interface',
+    icon: '🖥️',
+    prompt: 'Connect to Hermes VPS gateway and inspect Camelot-VPS daemon health.',
+    category: 'Ecosystem'
   }
 ];
 
@@ -100,6 +116,17 @@ const BLAST_DAG_KEYWORDS = [
 const VOICE_STUDIO_KEYWORDS = [
   'record voice', 'clone voice', 'upload voice', 'voice studio', 'audio sample',
   'mic sample', 'record sample', 'new voice', 'voice sample'
+];
+
+const HERMES_VPS_KEYWORDS = [
+  'hermes', 'vps', 'tailscale', 'omarchy', 'openai gateway', 'remote agent',
+  '8642', 'daemon probe', 'vps hub'
+];
+
+const CRUSADE_ECOSYSTEM_KEYWORDS = [
+  'crusade', 'campaign', 'mission board', 'tactical swarm', 'swarm', 'sentinel',
+  'capability lease', 'ed25519', 'world tree', 'omni-nexus', 'camelot hub',
+  'camelot ecosystem', 'knowledge graph', 'qdrant', 'neo4j'
 ];
 
 const DISMISS_KEYWORDS = [
@@ -274,6 +301,46 @@ export class AutonomousRouterService {
         isSubsystemNeeded: true,
         reason: 'Voice sample recording or acoustic reference calibration detected.',
         actionLabel: 'Open Voice Studio',
+        directive: text,
+        timestamp: Date.now(),
+        source
+      };
+      this.notify(dec);
+      return dec;
+    }
+
+    // 5b. Hermes VPS check
+    const hermesScore = this.matchKeywords(raw, HERMES_VPS_KEYWORDS);
+    if (hermesScore >= 1) {
+      const dec: RouterDecision = {
+        id: `dec_${Date.now()}`,
+        target: 'hermes_vps',
+        confidence: Math.min(0.98, 0.75 + hermesScore * 0.12),
+        isSubsystemNeeded: true,
+        recommendedPersonaId: 'sir-codex',
+        recommendedPersonaName: 'Sir Codex',
+        reason: 'Hermes VPS gateway or daemon infrastructure intent detected.',
+        actionLabel: 'Open Hermes Interface',
+        directive: text,
+        timestamp: Date.now(),
+        source
+      };
+      this.notify(dec);
+      return dec;
+    }
+
+    // 5c. Project Crusade & Camelot Ecosystem check
+    const ecosystemScore = this.matchKeywords(raw, CRUSADE_ECOSYSTEM_KEYWORDS);
+    if (ecosystemScore >= 1) {
+      const dec: RouterDecision = {
+        id: `dec_${Date.now()}`,
+        target: 'camelot_ecosystem',
+        confidence: Math.min(0.98, 0.75 + ecosystemScore * 0.12),
+        isSubsystemNeeded: true,
+        recommendedPersonaId: 'merlin-omega',
+        recommendedPersonaName: 'MERLIN_Ω',
+        reason: 'Project Crusade campaign, tactical swarm, Sentinel policy, or World Tree intent detected.',
+        actionLabel: 'Open Camelot Hub',
         directive: text,
         timestamp: Date.now(),
         source
