@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import express from 'express';
 import { createServer as createViteServer } from 'vite';
 import path from 'path';
@@ -19,16 +20,33 @@ type EdgeRoute = {
   payload?: Record<string, any>;
 };
 
-const pendingApprovals = new Map<string, EdgeRoute>();
+const pendingApprovals = new Map<string, { route: EdgeRoute; createdAt: number }>();
+const APPROVAL_TTL_MS = 15 * 60 * 1000;
+const MAX_PENDING_APPROVALS = 500;
+
+function prunePendingApprovals() {
+  const now = Date.now();
+  for (const [id, entry] of pendingApprovals.entries()) {
+    if (now - entry.createdAt > APPROVAL_TTL_MS) {
+      pendingApprovals.delete(id);
+    }
+  }
+  while (pendingApprovals.size > MAX_PENDING_APPROVALS) {
+    const oldestKey = pendingApprovals.keys().next().value;
+    if (!oldestKey) break;
+    pendingApprovals.delete(oldestKey);
+  }
+}
 
 function createCommandId(prefix = 'cmd') {
-  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+  return `${prefix}_${Date.now()}_${crypto.randomBytes(6).toString('hex')}`;
 }
 
 function edgeResponse(route: EdgeRoute, targetNode: string, message: string) {
   const commandId = createCommandId(targetNode);
   if (route.requiresApproval) {
-    pendingApprovals.set(commandId, route);
+    prunePendingApprovals();
+    pendingApprovals.set(commandId, { route, createdAt: Date.now() });
     return {
       accepted: true,
       status: 'approval_required',
@@ -54,9 +72,14 @@ async function startServer() {
   const PORT = Number(process.env.PORT || 3000);
   const HOST = process.env.HOST || '::';
 
+  const sessionSecret = process.env.SESSION_SECRET;
+  if (process.env.NODE_ENV === 'production' && !sessionSecret) {
+    throw new Error('SESSION_SECRET is required in production');
+  }
+
   app.use(cookieSession({
     name: 'session',
-    keys: [process.env.SESSION_SECRET || 'persona-live-secret'],
+    keys: [sessionSecret || crypto.randomBytes(32).toString('hex')],
     maxAge: 24 * 60 * 60 * 1000,
     secure: process.env.NODE_ENV === 'production',
     sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
@@ -189,6 +212,7 @@ async function startServer() {
       const auth = Buffer.from(`${apiKey}:`).toString('base64');
       const response = await fetch(`https://api.tailscale.com/api/v2/tailnet/${tailnet}/devices`, {
         headers: { Authorization: `Basic ${auth}` },
+        signal: AbortSignal.timeout(2500),
       });
 
       if (!response.ok) {
@@ -204,7 +228,10 @@ async function startServer() {
       res.json(data.devices || []);
     } catch (error) {
       console.error('Tailscale Network Error:', error);
-      res.status(500).json({ error: 'Failed to connect to Tailscale API' });
+      res.status(500).json({ 
+        error: 'Failed to connect to Tailscale API',
+        detail: error instanceof Error && error.name === 'TimeoutError' ? 'Request timed out (2.5s)' : 'Internal error'
+      });
     }
   });
 
@@ -229,16 +256,19 @@ async function startServer() {
   });
 
   app.get('/api/edge/approvals', (_req, res) => {
-    res.json(Array.from(pendingApprovals.entries()).map(([commandId, route]) => ({ commandId, route })));
+    prunePendingApprovals();
+    res.json(Array.from(pendingApprovals.entries()).map(([commandId, entry]) => ({ commandId, route: entry.route })));
   });
 
   app.post('/api/edge/approval', async (req, res) => {
+    prunePendingApprovals();
     const { commandId, decision } = req.body;
-    if (!commandId || !pendingApprovals.has(commandId)) {
+    const entry = commandId ? pendingApprovals.get(commandId) : undefined;
+    if (!entry) {
       return res.status(404).json({ accepted: false, status: 'error', message: 'Approval command not found' });
     }
 
-    const route = pendingApprovals.get(commandId)!;
+    const { route } = entry;
     pendingApprovals.delete(commandId);
 
     if (decision !== 'approved') {
